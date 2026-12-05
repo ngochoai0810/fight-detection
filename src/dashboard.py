@@ -14,7 +14,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from monitoring import _file_sha256_and_size, connect, review_event, utc_now
+from monitoring import _file_sha256_and_size, connect, remove_evidence_clip, review_event, utc_now
 from live_camera import LiveCamera
 
 
@@ -39,7 +39,7 @@ def load_dashboard_state(root):
     db.row_factory = sqlite3.Row
     try:
         session_rows = db.execute("SELECT * FROM sessions ORDER BY started DESC").fetchall()
-        event_rows = db.execute("SELECT * FROM events ORDER BY started DESC").fetchall()
+        event_rows = db.execute("SELECT * FROM events WHERE deleted_at IS NULL ORDER BY started DESC").fetchall()
         log_rows = db.execute("SELECT * FROM alert_logs ORDER BY id DESC LIMIT 300").fetchall()
     finally:
         db.close()
@@ -74,7 +74,10 @@ def load_dashboard_state(root):
         clip_name = d.get("clip") or ""
         clip_path = root / clip_name if clip_name else None
         clip_exists = bool(clip_path and clip_path.is_file())
-        actual_size = clip_path.stat().st_size if clip_exists else 0
+        try:
+            actual_size = clip_path.stat().st_size if clip_exists else 0
+        except FileNotFoundError:
+            clip_exists, actual_size = False, 0
         stored_size = d.get("file_size") or actual_size
         total_bytes += actual_size
 
@@ -366,7 +369,7 @@ def handler(root):
 
         def do_POST(self):
             parsed = urlparse(self.path)
-            if parsed.path in ("/api/camera/start", "/api/camera/stop"):
+            if parsed.path in ("/api/camera/start", "/api/camera/stop", "/api/camera/label"):
                 if not self._check_same_origin():
                     self.send_error(403)
                     return
@@ -377,6 +380,12 @@ def handler(root):
                     payload = json.loads(self.rfile.read(length) or b"{}")
                     if not isinstance(payload, dict):
                         raise ValueError("Yêu cầu không hợp lệ")
+                    if parsed.path.endswith("/label"):
+                        if not camera.is_active() or camera.measurement is None:
+                            raise ValueError("Hãy bật camera với chế độ đo trước")
+                        camera.measurement.label(payload.get("label"), payload.get("note", ""))
+                        self._send_json(camera.measurement.snapshot())
+                        return
                     if parsed.path.endswith("/stop"):
                         self._send_json(camera.stop())
                         return
@@ -384,7 +393,7 @@ def handler(root):
                         if job["status"] in ("uploading", "running"):
                             self._send_json({"error": "Hãy chờ phân tích video hoàn tất trước khi bật camera"}, 409)
                             return
-                        state = camera.start(payload.get("model", "m1"), payload.get("source", 0), payload.get("threshold"), payload.get("window_seconds", 5.0))
+                        state = camera.start(payload.get("model", "m1"), payload.get("source", 0), payload.get("threshold"), payload.get("window_seconds", 5.0), measure=payload.get("measure", False), m3_profile=payload.get("m3_profile", "original"), alert_hold=payload.get("alert_hold"))
                     self._send_json(state, 202)
                 except (ValueError, TypeError) as exc:
                     self._send_json({"error": str(exc)}, 400)
@@ -439,6 +448,33 @@ def handler(root):
                         job.update(status="failed", error=str(exc))
                     self._send_json({"error": str(exc)}, 400)
                 return
+            if parsed.path == "/api/evidence/delete":
+                if not self.headers.get("Origin") or not self._check_same_origin():
+                    self.send_error(403)
+                    return
+                try:
+                    size = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < size <= 8192:
+                        raise ValueError
+                    payload = json.loads(self.rfile.read(size))
+                    event_id = payload.get("id", "") if isinstance(payload, dict) else ""
+                    if not isinstance(event_id, str) or not HEX_ID_RE.fullmatch(event_id):
+                        raise ValueError
+                except (ValueError, UnicodeError):
+                    self._send_json({"error": "Yêu cầu xóa clip không hợp lệ."}, 400)
+                    return
+                try:
+                    if not remove_evidence_clip(root, event_id):
+                        self._send_json({"error": "Clip đã xóa hoặc chưa ghi xong."}, 404)
+                        return
+                except FileNotFoundError:
+                    self._send_json({"error": "Không tìm thấy file clip."}, 404)
+                    return
+                except (OSError, ValueError, sqlite3.Error):
+                    self._send_json({"error": "Không thể xóa clip. Kiểm tra file và thử lại."}, 409)
+                    return
+                self._send_json(load_dashboard_state(root))
+                return
             if parsed.path not in ("/review", "/api/review"):
                 self.send_error(404)
                 return
@@ -488,6 +524,28 @@ def handler(root):
                 asset = ASSETS_DIR / route.rsplit("/", 1)[-1]
                 content_type = "text/css; charset=utf-8" if asset.suffix == ".css" else "text/javascript; charset=utf-8"
                 self._serve_media(asset, content_type)
+                return
+
+            if route == "/api/camera/measurement":
+                self._send_json(camera.measurement.snapshot() if camera.measurement else None)
+                return
+
+            if route in ("/api/camera/measurement/report.md", "/api/camera/measurement/summary.json", "/api/camera/measurement/frames.csv", "/api/camera/measurement/labels.json", "/api/camera/measurement/config.json"):
+                if camera.measurement is None or not camera.measurement.closed:
+                    self.send_error(409)
+                    return
+                name = route.rsplit("/", 1)[-1]
+                path = camera.measurement.root / name
+                if not path.is_file():
+                    self.send_error(404)
+                    return
+                raw = path.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
                 return
 
             if route == "/api/camera":
@@ -541,7 +599,7 @@ def handler(root):
             if route == "/api/state":
                 self._send_json(load_dashboard_state(root))
                 return
-
+#api doc ma tham chieu tu SQLite goi lai file_sha256_and_size tren file hien tai roi so expected_sha==actual_sha de kiem tra tinh hop le cua clip
             if route == "/api/verify":
                 qs = parse_qs(parsed.query)
                 event_id = qs.get("id", [""])[0]
@@ -558,6 +616,7 @@ def handler(root):
                     return
                 clip_name, expected_sha, expected_size = row
                 actual_size, actual_sha = _file_sha256_and_size(root / clip_name)
+               #expected_sha la hash da luu khi ghi xong clip, actual_sha la hash vua tinh lai
                 match = bool(expected_sha and actual_sha and expected_sha == actual_sha)
                 self._send_json(
                     {

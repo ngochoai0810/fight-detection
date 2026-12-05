@@ -3,7 +3,7 @@
 Ho tro ca 3 mo hinh:
   - m1: ResNet18 Frame-level (nhanh nhat)
   - m2: YOLO11-cls
-  - m3: YOLO11 Person Crop + ResNet18 + LSTM (chinh xac nhat)
+  - m3: YOLO11 Person Crop + ResNet18 + LSTM
 
 Cach dung:
   # Chay truc tiep tren webcam:
@@ -34,6 +34,7 @@ from telegram_alerts import TelegramAlert
 from monitoring import Monitor
 from crop_persons import BehaviorTracker, make_person_locator, union_box
 from temporal import TemporalWindow
+from m3_runtime import CachedM3
 
 
 def parse_args():
@@ -46,6 +47,7 @@ def parse_args():
     parser.add_argument("--threshold", type=float, default=None, help="Nguong xac suat de canh bao Fight (0.0 - 1.0)")
     parser.add_argument("--seq-len", type=int, default=16, help="So luong frame trong mot window (cho M3 hoac smooth M1)")
     parser.add_argument("--window-seconds", type=float, default=5.0, help="Thoi luong cua so M3; mac dinh 5 giay nhu clip huan luyen")
+    parser.add_argument("--m3-profile", choices=("original", "fast", "guarded"), default="original", help="M3: goc / cache CNN / cache va xac nhan chat; guarded mac dinh nguong >=0.5, hold 2s")
     parser.add_argument("--stride", type=int, default=2, help="Lay mau moi N frame de tiet kiem tai tinh toan")
     parser.add_argument("--save", type=str, default=None, help="Duong dan luu video ket qua (neu can)")
     parser.add_argument("--output-dir", default="runs/live", help="Thu muc clip bang chung, log va hieu nang")
@@ -57,12 +59,12 @@ def parse_args():
     parser.add_argument("--camera-mjpg", action="store_true", help="Thu dinh dang MJPG neu camera USB ho tro")
     parser.add_argument("--no-voice", action="store_true", help="Tat giong noi canh bao")
     parser.add_argument("--voice-cooldown", type=float, default=10, help="So giay nghi giua cac lan doc canh bao")
-    parser.add_argument("--alert-hold", type=float, default=1.0, help="So giay diem phai lien tuc vuot nguong truoc khi canh bao; 0 de tat")
+    parser.add_argument("--alert-hold", type=float, default=None, help="So giay diem phai lien tuc vuot nguong truoc khi canh bao; 0 de tat")
     parser.add_argument("--pre-seconds", type=float, default=2.5, help="So giay luu dem truoc khi canh bao duoc xac nhan")
     parser.add_argument("--no-boxes", action="store_true", help="Tat YOLO khoanh vung doi tuong bo sung cho M1/M2")
     parser.add_argument("--headless", action="store_true", help="Chay khong mo cua so cv2.imshow (phu hop xu ly batch/server)")
     args = parser.parse_args()
-    if not 0 <= args.alert_hold <= 60:
+    if args.alert_hold is not None and not 0 <= args.alert_hold <= 60:
         parser.error("alert-hold phai trong [0, 60]")
     if not 0 <= args.pre_seconds <= 15:
         parser.error("pre-seconds phai trong [0, 15]")
@@ -178,9 +180,22 @@ def open_capture(source, backend="auto", width=None, height=None, mjpg=False):
 
 def run_inference(args, on_frame=None, stop_event=None):
     """Run the shared CLI/dashboard pipeline; release camera and evidence on stop."""
+    args.m3_profile = getattr(args, "m3_profile", "original") if args.model == "m3" else "original"
+    if args.m3_profile not in ("original", "fast", "guarded"):
+        raise ValueError("M3 profile khong hop le")
+    guarded = args.m3_profile == "guarded"
+    explicit_threshold = args.threshold is not None
     args.threshold = resolve_threshold(args)
+    if guarded and not explicit_threshold:
+        args.threshold = max(.5, args.threshold)
+    args.alert_hold = getattr(args, "alert_hold", None)
+    if args.alert_hold is None:
+        args.alert_hold = 2.0 if guarded else 1.0
+    args.min_alert_predictions = 3 if guarded else 1
+    print(f"[*] M3 profile: {args.m3_profile}; hold={args.alert_hold}s; min_predictions={args.min_alert_predictions}")
     print(f"[*] Threshold: {args.threshold:.6f}")
     device = torch.device(args.device if args.device else ("cuda" if torch.cuda.is_available() else "cpu"))
+    args.device = str(device)
     print(f"[*] Dang chay tren thiet bi: {device}")
 
     print(f"[*] Dang tai mo hinh {args.model.upper()} tu {args.weights}...")
@@ -197,10 +212,10 @@ def run_inference(args, on_frame=None, stop_event=None):
 
     tracker = BehaviorTracker()
     overlay = AlertOverlay()
-    confirmation = AlertConfirmation(args.alert_hold)
+    confirmation = AlertConfirmation(args.alert_hold, min_predictions=args.min_alert_predictions, max_gap=2.0 if guarded else float("inf"))
     is_fight = False
     voice = VoiceAlert(enabled=not args.no_voice, cooldown=args.voice_cooldown)
-    telegram = TelegramAlert.from_env()
+    telegram = TelegramAlert() if getattr(args, "no_telegram", False) else TelegramAlert.from_env()
 
     source = int(args.source) if args.source.isdigit() else args.source
     cap, first_frame = open_capture(source, args.camera_backend, args.camera_width, args.camera_height, args.camera_mjpg)
@@ -211,30 +226,37 @@ def run_inference(args, on_frame=None, stop_event=None):
     args.window_seconds = getattr(args, "window_seconds", 5.0)
 
     writer = None
-    if args.save:
-        from monitoring import open_evidence_writer
-        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        writer, save_size, _ = open_evidence_writer(args.save, source_fps, (width, height))
-        print(f"[*] Se luu video ket qua vao: {args.save}")
 
-    window = TemporalWindow(args.seq_len, args.window_seconds)
+    cached_m3 = CachedM3(model, args.seq_len, args.window_seconds) if args.model == "m3" and args.m3_profile != "original" else None
+    window = cached_m3.window if cached_m3 is not None else TemporalWindow(args.seq_len, args.window_seconds)
     prob_history = collections.deque(maxlen=10)
 
     frame_idx = 0
+    last_prediction_time = None
+    fps_times = collections.deque(maxlen=30)
     fight_prob = 0.0
     fps_display = 0.0
     detections = {"zone": None, "zone_kind": None, "persons": []}
-    prev_time = stream_started = time.monotonic()
+    stream_started = time.monotonic()
 
     print("[*] Bat dau nhan dien. Nhan 'q' tren cua so hien thi de dung.")
 
     monitor = None
+    session_status = "failed"
     try:
-        session_cfg = dict(vars(args), source_fps=round(float(source_fps), 2))
+        session_cfg = dict(vars(args), source_fps=float(source_fps), evidence_clock="media" if file_source else "wall")
         monitor = Monitor(args.output_dir, session_cfg, pre_seconds=args.pre_seconds)
+        if args.save:
+            from monitoring import open_evidence_writer
+            width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+            height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+            writer, save_size, _ = open_evidence_writer(args.save, source_fps, (width, height))
+            print(f"[*] Se luu video ket qua vao: {args.save}")
+        if args.save and writer is None:
+            raise RuntimeError("Khong tao duoc video ket qua; kiem tra codec va thu muc output")
         while stop_event is None or not stop_event.is_set():
             frame_started = time.perf_counter()
+            frame_started_monotonic = time.monotonic()
             inference_ms = None
             if first_frame is not None:
                 ret, raw_frame = True, first_frame
@@ -249,11 +271,11 @@ def run_inference(args, on_frame=None, stop_event=None):
             frame_idx += 1
             curr_time = time.monotonic()
             frame_time = (frame_idx - 1) / source_fps if file_source else curr_time - stream_started
-            fps_display = 1.0 / max(curr_time - prev_time, 1e-5)
-            prev_time = curr_time
+            fps_times.append(curr_time)
+            fps_display = (len(fps_times) - 1) / max(fps_times[-1] - fps_times[0], 1e-5) if len(fps_times) > 1 else 0.0
 
+            predicted = False
             if frame_idx % args.stride == 0:
-                predicted = False
                 inference_started = time.perf_counter()
                 person_boxes = person_locator(raw_frame) if person_locator is not None else []
                 detections = tracker.update(raw_frame, person_boxes=person_boxes, recompute=True)
@@ -284,14 +306,19 @@ def run_inference(args, on_frame=None, stop_event=None):
                 elif args.model == "m3":
                     cropped = crop_from_boxes(raw_frame, person_boxes)
                     tensor = preprocess_frame(cropped, args.image_size)
-                    window.add(frame_time, tensor)
-                    sequence = window.sample()
-
-                    if sequence is not None:
-                        clip_tensor = torch.stack(sequence).unsqueeze(0).to(device)
-                        with torch.no_grad():
-                            logit = model(clip_tensor)
-                            fight_prob = torch.sigmoid(logit).item()
+                    if cached_m3 is not None:
+                        logit = cached_m3.update(frame_time, tensor.to(device))
+                        sequence_ready = logit is not None
+                    else:
+                        window.add(frame_time, tensor)
+                        sequence = window.sample()
+                        sequence_ready = sequence is not None
+                        if sequence_ready:
+                            clip_tensor = torch.stack(sequence).unsqueeze(0).to(device)
+                            with torch.inference_mode():
+                                logit = model(clip_tensor)
+                    if sequence_ready:
+                        fight_prob = torch.sigmoid(logit).item()
                         prob_history.append(fight_prob)
                         predicted = True
                     else:
@@ -304,9 +331,16 @@ def run_inference(args, on_frame=None, stop_event=None):
                 detections = tracker.update(raw_frame, recompute=False, cached=detections)
                 smoothed_prob = sum(prob_history) / len(prob_history) if prob_history else fight_prob
 
-            ready = bool(prob_history)
+            if predicted:
+                last_prediction_time = frame_time
+            stale = guarded and last_prediction_time is not None and frame_time - last_prediction_time > 2.0
+            ready = bool(prob_history) and not stale
             above_threshold = ready and smoothed_prob >= args.threshold
-            if frame_idx % args.stride == 0:
+            if guarded:
+                above_threshold = above_threshold and fight_prob >= args.threshold
+                if predicted or not ready:
+                    is_fight = confirmation.update(above_threshold, now=frame_time)
+            elif frame_idx % args.stride == 0:
                 is_fight = confirmation.update(above_threshold, now=frame_time)
             pending = above_threshold and not is_fight
             voice.update(is_fight)
@@ -332,26 +366,34 @@ def run_inference(args, on_frame=None, stop_event=None):
                 cv2.imshow("Fight Detection", display_frame)
                 key = cv2.waitKey(1) & 0xFF
 
-            processing_ms = (time.perf_counter() - frame_started) * 1000
             monitor.record(
                 raw_frame,
                 is_fight,
                 smoothed_prob,
                 inference_ms,
-                processing_ms,
+                None,
                 detections=detections,
                 pending=pending,
+                timestamp=frame_time if file_source else None,
             )
             if on_frame is not None:
                 on_frame(display_frame, {
+                    "frame_started_monotonic": frame_started_monotonic,
+                    "captured_monotonic": curr_time, "frame_index": frame_idx,
+                    "source_fps": source_fps,
+                    "device": str(device), "resolution": [raw_frame.shape[1], raw_frame.shape[0]],
+                    "m3_profile": args.m3_profile, "alert_hold": args.alert_hold,
+                    "min_alert_predictions": args.min_alert_predictions,
                     "score": smoothed_prob, "threshold": args.threshold,
                     "active": is_fight, "pending": pending, "ready": ready,
                     "fps": fps_display, "model": args.model,
                     "window_seconds": args.window_seconds if args.model == "m3" else None,
                     "window_coverage": round(window.coverage, 2) if args.model == "m3" else None,
                 })
+            monitor.record_processing((time.perf_counter() - frame_started) * 1000)
             if key == ord("q"):
                 break
+        session_status = "completed"
 
     finally:
         voice.close()
@@ -361,7 +403,7 @@ def run_inference(args, on_frame=None, stop_event=None):
         if not args.headless:
             cv2.destroyAllWindows()
         if monitor is not None:
-            monitor.close()
+            monitor.close(status=session_status)
     print("[*] Da ket thuc chuong trinh.")
 
 

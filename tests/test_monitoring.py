@@ -179,3 +179,46 @@ def test_external_dashboard_template_preserves_json_with_html_notes(tmp_path):
     parser.feed(page)
     assert json.loads(parser.data) == state
     assert '<script>alert("test")</script>' not in page
+
+
+def test_file_evidence_uses_media_time_at_any_processing_speed(tmp_path, monkeypatch):
+    import monitoring
+    import pytest
+
+    class Writer:
+        def write(self, frame):
+            pass
+        def release(self):
+            pass
+
+    monkeypatch.setattr(monitoring, "open_evidence_writer", lambda *args: (Writer(), (64, 64), "mock"))
+    # Processing is much faster/slower than playback; clip decisions must stay identical.
+    outcomes = []
+    for speed in (0.001, 10.0):
+        clock = [100.]
+        monkeypatch.setattr(monitoring.time, "perf_counter", lambda: clock[0])
+        monitor = Monitor(tmp_path / str(speed), {"source_fps": 10., "evidence_clock": "media"},
+                          pre_seconds=1., post_seconds=1., max_clip_seconds=2.)
+        frame = np.zeros((64, 64, 3), dtype=np.uint8)
+        for index in range(51):
+            clock[0] += speed
+            monitor.record(frame, 10 <= index < 35, .8, None, None, timestamp=index / 10)
+        monitor.close()
+        state = load_dashboard_state(tmp_path / str(speed))
+        events = sorted(state["events"], key=lambda event: -event["frames"])
+        outcomes.append([(e["frames"], e["duration"], e["pre_roll"], e["clip_fps"]) for e in events])
+        assert len(events) == 2
+        assert events[0]["pre_roll"] == pytest.approx(1.)
+        assert all(e["clip_fps"] == 10. for e in events)
+        assert sum(e["frames"] for e in events) == 45
+    assert outcomes[0] == outcomes[1]
+
+
+def test_failed_session_is_persisted_in_database_json_and_audit(tmp_path):
+    monitor = Monitor(tmp_path, {})
+    session_id = monitor.id
+    monitor.close(status="failed")
+    with connect(tmp_path) as db:
+        assert db.execute("SELECT status FROM sessions WHERE id=?", (session_id,)).fetchone()[0] == "failed"
+        assert db.execute("SELECT code FROM alert_logs ORDER BY id DESC LIMIT 1").fetchone()[0] == "SESSION_FAILED"
+    assert json.loads((tmp_path / (session_id + ".json")).read_text(encoding="utf-8"))["status"] == "failed"

@@ -96,3 +96,15 @@ def test_voice_stops_on_normal_and_can_alert_again(monkeypatch):
     # Repeated normal frames and application shutdown are safe.
     voice.update(False)
     voice.close()
+
+
+def test_strict_confirmation_counts_predictions_and_rejects_long_gaps():
+    gate=alerts.AlertConfirmation(seconds=2,min_predictions=3,max_gap=2)
+    assert not gate.update(True,now=0)
+    assert not gate.update(True,now=1.9)
+    assert gate.update(True,now=2.1)
+    assert not gate.update(True,now=5)  # stale score cannot confirm across a camera/inference stall
+    assert not gate.update(True,now=6)
+    assert gate.update(True,now=7)
+    assert not gate.update(False,now=7.1)
+    assert not gate.update(True,now=8)

@@ -49,3 +49,17 @@ def test_summarize_counts_clips_per_split_and_label():
     summary = summarize_videos(df)
     assert summary.loc[("train", "Fight"), "clips"] == 1
     assert summary.loc[("test", "Fight"), "duration_mean"] == 4.0
+
+
+def test_old_clean_split_without_metadata_runs_eda_without_mutating_split(rwf_root, tmp_path):
+    from prepare_data import scan_dataset
+    from eda import run_eda
+    index = scan_dataset(rwf_root)
+    index['split'] = index.source_split.map({'train': 'train', 'val': 'test'})
+    splits_csv = tmp_path / 'splits.csv'
+    index.to_csv(splits_csv, index=False)
+    original = splits_csv.read_bytes()
+    result = run_eda(rwf_root, splits_csv, tmp_path / 'eda')
+    assert result['summary']['clips'].sum() == len(index)
+    assert splits_csv.read_bytes() == original
+    assert (tmp_path / 'eda' / 'video_properties.csv').is_file()

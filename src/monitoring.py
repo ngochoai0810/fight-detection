@@ -1,6 +1,7 @@
 """Forensic evidence clip recording, alert audit logging, and session telemetry."""
 import hashlib
 import json
+import math
 import os
 import sqlite3
 import time
@@ -40,6 +41,7 @@ EVENT_EXTRA_COLUMNS = [
     ("timeline_json", "TEXT"),
     ("notes", "TEXT DEFAULT ''"),
     ("reviewed_at", "TEXT"),
+    ("deleted_at", "TEXT"),
 ]
 
 
@@ -84,7 +86,7 @@ def connect(root):
 
 
 def append_audit_log(root, db, *, level, code, message, session_id=None, event_id=None, score=None, meta=None, ts=None):
-    """Ghi dong thoi vao bang SQLite alert_logs va file bat bien alert_logs.jsonl."""
+    """Ghi dong thoi vao bang SQLite alert_logs va file ghi noi tiep alert_logs.jsonl (khong chong sua doi)."""
     ts = ts or utc_now()
     meta_dict = meta or {}
     meta_str = json.dumps(meta_dict, ensure_ascii=False)
@@ -119,7 +121,7 @@ def review_event(root, event_id, label, notes=None):
     db = connect(root)
     try:
         cur = db.execute(
-            "SELECT session_id, peak, review, notes FROM events WHERE id=? AND duration IS NOT NULL",
+            "SELECT session_id, peak, review, notes FROM events WHERE id=? AND duration IS NOT NULL AND deleted_at IS NULL",
             (event_id,),
         )
         row = cur.fetchone()
@@ -129,7 +131,7 @@ def review_event(root, event_id, label, notes=None):
         reviewed_at = utc_now() if label != "unreviewed" else None
         final_notes = old_notes if notes is None else str(notes).strip()[:1000]
         db.execute(
-            "UPDATE events SET review=?, notes=?, reviewed_at=? WHERE id=? AND duration IS NOT NULL",
+            "UPDATE events SET review=?, notes=?, reviewed_at=? WHERE id=? AND duration IS NOT NULL AND deleted_at IS NULL",
             (label, final_notes, reviewed_at, event_id),
         )
         label_vn = {
@@ -141,7 +143,7 @@ def review_event(root, event_id, label, notes=None):
             root,
             db,
             level="INFO",
-            code="EVENT_REVIEWED",
+            code="EVENT_REVIEWED", #nguoi giam sat se duyet su kien
             message=f"Cập nhật trạng thái bằng chứng {event_id[:8]} → {label_vn}",
             session_id=session_id,
             event_id=event_id,
@@ -154,6 +156,56 @@ def review_event(root, event_id, label, notes=None):
         db.close()
 
 
+def remove_evidence_clip(root, event_id):
+    """Move a completed clip and its thumbnail out of the dashboard media directory."""
+    if len(event_id) != 32 or any(c not in "0123456789abcdef" for c in event_id):
+        raise ValueError("Mã clip không hợp lệ")
+    root = Path(root).resolve()
+    archive = root / "_deleted_evidence"
+    moved = []
+    db = connect(root)
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT session_id, clip, thumbnail FROM events "
+            "WHERE id=? AND duration IS NOT NULL AND deleted_at IS NULL",
+            (event_id,),
+        ).fetchone()
+        if row is None:
+            return False
+        session_id, clip, thumbnail = row
+        if clip != f"{event_id}.mp4" or thumbnail not in (None, "", f"{event_id}.jpg"):
+            raise ValueError("Tên tệp bằng chứng không hợp lệ")
+        archive.mkdir(exist_ok=True)
+        if archive.resolve() != archive:
+            raise ValueError("Thư mục lưu clip đã xóa không hợp lệ")
+        for name in (clip, f"{event_id}.jpg"):
+            source, target = root / name, archive / name
+            if source.is_symlink() or target.is_symlink() or target.exists():
+                raise ValueError("Đường dẫn tệp bằng chứng không hợp lệ")
+            if source.is_file():
+                source.rename(target)
+                moved.append((source, target))
+            elif name == clip:
+                raise FileNotFoundError(clip)
+        deleted_at = utc_now()
+        db.execute("UPDATE events SET deleted_at=? WHERE id=?", (deleted_at, event_id))
+        append_audit_log(
+            root, db, level="INFO", code="CLIP_DELETED",
+            message=f"Đã xóa clip bằng chứng {event_id[:8]} khỏi dashboard",
+            session_id=session_id, event_id=event_id, ts=deleted_at,
+        )
+        db.commit()
+        return True
+    except Exception:
+        db.rollback()
+        for source, target in reversed(moved):
+            target.rename(source)
+        raise
+    finally:
+        db.close()
+
+#tinh toan sha256 va kich thuoc cua tệp
 def _file_sha256_and_size(path):
     path = Path(path)
     if not path.is_file():
@@ -261,7 +313,9 @@ class Monitor:
         self.max_clip_seconds = max_clip_seconds
         self.post_seconds = post_seconds
         self.pre_seconds = pre_seconds
-        self.pre_buffer = deque(maxlen=90)
+        nominal_fps = float(self.config.get("source_fps", 30))
+        self.media_clock = self.config.get("evidence_clock") == "media"
+        self.pre_buffer = deque(maxlen=max(90, math.ceil(pre_seconds * nominal_fps) + 1))
         self.last_snapshot = self.start
         self.prev_alert = False
         self.prev_pending = False
@@ -285,7 +339,7 @@ class Monitor:
             self.root,
             self.db,
             level="INFO",
-            code="SESSION_START",
+            code="SESSION_START", #bat dau mot phien giám sát, ghi log vao bang alert_logs va file alert_logs.jsonl
             message=f"Khởi động phiên giám sát (Mô hình: {self.model_label.upper()}, Nguồn: {self.source_label})",
             session_id=self.id,
             meta={
@@ -303,6 +357,8 @@ class Monitor:
         return utc_now()
 
     def _estimate_fps(self):
+        if self.media_clock:
+            return float(self.config["source_fps"])
         if len(self.frame_times) >= 3:
             span = self.frame_times[-1] - self.frame_times[0]
             if span >= 0.05:
@@ -423,7 +479,7 @@ class Monitor:
             self.root,
             self.db,
             level="CRITICAL",
-            code="ALERT_CONFIRMED",
+            code="ALERT_CONFIRMED", #xac nhan canh bao, ghi log vao bang alert_logs va file alert_logs.jsonl
             message=(
                 f"Phát hiện hành vi đánh nhau (Điểm: {score * 100:.1f}%) — "
                 f"Đang ghi bằng chứng {self.clip_name}"
@@ -467,6 +523,7 @@ class Monitor:
             self.peak_frame = None
 
         clip_path = self.root / self.clip_name
+        #luu ma vao cot sha256 va kich thuoc cua tệp clip vao cot file_size va sha256 cua bang events
         file_size, sha256_hex = _file_sha256_and_size(clip_path)
 
         self.db.execute(
@@ -498,7 +555,7 @@ class Monitor:
             self.root,
             self.db,
             level="WARN" if severity == "medium" else "CRITICAL",
-            code="CLIP_SAVED",
+            code="CLIP_SAVED", #luu clip canh bao
             message=(
                 f"Đã lưu clip bằng chứng {self.clip_name} "
                 f"({duration:.1f}s, {self.clip_frames} frames, Peak {self.peak * 100:.1f}%)"
@@ -519,11 +576,13 @@ class Monitor:
         )
         self.db.commit()
 
-    def record(self, frame, alert, score, inference_ms, processing_ms, detections=None, pending=False):
-        now = time.perf_counter()
+    def record(self, frame, alert, score, inference_ms, processing_ms, detections=None, pending=False, timestamp=None):
+        wall_now = time.perf_counter()
+        now = wall_now if timestamp is None else timestamp
         self.frames += 1
-        self.frame_times.append(now)
-        self.latencies.append(processing_ms)
+        self.frame_times.append(wall_now)
+        if processing_ms is not None:
+            self.record_processing(processing_ms)
         if inference_ms is not None:
             self.inferences.append(inference_ms)
             self.inference_total += inference_ms
@@ -536,7 +595,7 @@ class Monitor:
                 self.root,
                 self.db,
                 level="WARN",
-                code="ALERT_PENDING",
+                code="ALERT_PENDING", #phat hien dau hieu kha nghi
                 message=f"Phát hiện dấu hiệu nghi vấn vượt ngưỡng ({score * 100:.1f}%), đang xác nhận...",
                 session_id=self.id,
                 score=score,
@@ -544,7 +603,6 @@ class Monitor:
             )
             self.db.commit()
 
-        # Sustained alert splits cleanly into consecutive bounded segments
         if self.writer is not None and now - self.clip_start >= self.max_clip_seconds:
             self.close_clip()
 
@@ -557,7 +615,7 @@ class Monitor:
                 self.root,
                 self.db,
                 level="INFO",
-                code="ALERT_CLEARED",
+                code="ALERT_CLEARED", #ket thuc canh bao
                 message=f"Cảnh báo kết thúc (Điểm hiện tại: {score * 100:.1f}%), tiếp tục ghi hậu kỳ {self.post_seconds}s",
                 session_id=self.id,
                 event_id=getattr(self, "event_id", None),
@@ -578,9 +636,13 @@ class Monitor:
         self.prev_alert = bool(alert)
         self.prev_pending = bool(pending)
 
-        if now - self.last_snapshot >= 2:
+        if wall_now - self.last_snapshot >= 2:
             self.snapshot()
-            self.last_snapshot = now
+            self.last_snapshot = wall_now
+
+    def record_processing(self, milliseconds):
+        """Capture through evidence writing and dashboard frame publication, excluding browser/network delivery."""
+        self.latencies.append(milliseconds)
 
     def snapshot(self):
         elapsed = max(time.perf_counter() - self.start, 0.001)
@@ -608,30 +670,32 @@ class Monitor:
         self.db.commit()
         return summary
 
-    def close(self):
+    def close(self, status="completed"):
+        if status not in ("completed", "failed"):
+            raise ValueError("Invalid session status")
         self.close_clip()
         summary = self.snapshot()
         ended_iso = self.utc()
         self.db.execute(
-            "UPDATE sessions SET ended=?, status='completed' WHERE id=?",
-            (ended_iso, self.id),
+            "UPDATE sessions SET ended=?, status=? WHERE id=?",
+            (ended_iso, status, self.id),
         )
         append_audit_log(
             self.root,
             self.db,
-            level="INFO",
-            code="SESSION_END",
+            level="ERROR" if status == "failed" else "INFO",
+            code="SESSION_FAILED" if status == "failed" else "SESSION_END", #ket thuc mot phien giám sát
             message=(
                 f"Kết thúc phiên giám sát ({self.frames} frames, "
                 f"{self.alerts_count} clip cảnh báo, {summary['pipeline_fps']:.1f} FPS)"
             ),
             session_id=self.id,
-            meta=summary,
+            meta=dict(summary, status=status),
             ts=ended_iso,
         )
         self.db.commit()
         (self.root / (self.id + ".json")).write_text(
-            json.dumps(dict(config=self.config, summary=summary, ended=ended_iso), indent=2, ensure_ascii=False),
+            json.dumps(dict(config=self.config, summary=summary, ended=ended_iso, status=status), indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
         self.db.close()

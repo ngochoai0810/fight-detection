@@ -58,12 +58,14 @@ def threshold_sweep(y, p):
 
 
 def select_operating_point(sweep, strategy="f2", min_recall=.9):
-    if strategy not in ("f2", "f1", "precision_at_recall"):
+    if strategy not in ("f2", "f1", "accuracy", "precision_at_recall"):
         raise ValueError("Unknown threshold strategy")
     if not 0 <= min_recall <= 1:
         raise ValueError("min_recall must be within [0, 1]")
     candidates = sweep
     columns = [strategy, "threshold"]
+    if strategy == "accuracy":
+        columns = ["accuracy", "f1", "threshold"]
     if strategy == "precision_at_recall":
         candidates = sweep[sweep["recall"] >= min_recall]
         columns = ["precision", "recall", "threshold"]

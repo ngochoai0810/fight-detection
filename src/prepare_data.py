@@ -67,7 +67,8 @@ def make_splits(df, val_fraction=0.1, seed=42):
     pool = out[out["split"] == "train"]
     n_val = round(val_fraction * len(out))
     folds = StratifiedGroupKFold(n_splits=max(2, round(len(pool) / n_val)), shuffle=True, random_state=seed)
-    _, val_positions = next(folds.split(pool, pool["label"], groups=pool["video"].map(source_id)))
+    groups = pool["group_id"] if "group_id" in pool else pool["video"].map(source_id)
+    _, val_positions = next(folds.split(pool, pool["label"], groups=groups))
     out.loc[pool.index[val_positions], "split"] = "val"
     return out
 

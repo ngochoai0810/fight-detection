@@ -14,20 +14,21 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from prepare_data import read_frames, sample_indices
+from prepare_data import read_frames, sample_indices, probe_video
 
 LABEL_COLORS = {"Fight": "#c8553d", "NonFight": "#3d6fc8"}
 
-
+#ktra do sang cua anh, do tuong phan, do sac net, do chuyen dong, so nguoi trong anh, dien tich nguoi trong anh
 def frame_quality(frame):
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     return {
-        "brightness": float(gray.mean()),
-        "contrast": float(gray.std()),
-        "sharpness": float(cv2.Laplacian(gray, cv2.CV_64F).var()),
+        "brightness": float(gray.mean()), #do sang trung binh cua anh
+        "contrast": float(gray.std()), #do tuong phan cua anh
+        "sharpness": float(cv2.Laplacian(gray, cv2.CV_64F).var()), #do sac net cua anh
+        "motion": float(_motion([frame])), #do chuyen dong cua clip
     }
 
-
+#do chuyen dong cua clip, tinh trung binh chenh lech giua hai frame lien tiep
 def _motion(frames):
     grays = [cv2.cvtColor(f, cv2.COLOR_BGR2GRAY).astype(np.float32) for f in frames]
     return float(np.mean([np.abs(a - b).mean() for a, b in zip(grays, grays[1:])])) if len(grays) > 1 else 0.0
@@ -37,14 +38,14 @@ def motion_score(path):
     """Chenh lech trung binh giua hai frame lien tiep, xap xi do lon chuyen dong cua clip."""
     return _motion(read_frames(path, size=160))
 
-
+#1.chuyen anh sang xam, thu nho con 9x8 pixel, roi so do sang tung cap pixel ke nhau theo chieu ngang
 def dhash(frame, hash_size=8):
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     small = cv2.resize(gray, (hash_size + 1, hash_size))
     bits = (small[:, 1:] > small[:, :-1]).flatten()
     return int("".join("1" if bit else "0" for bit in bits), 2)
 
-
+#3. gom cac clip co dhash trung nhau vao 1 nhom, tra ve danh sach cac nhom clip trung nhau
 def find_duplicates(hashes):
     groups = defaultdict(list)
     for video, value in hashes.items():
@@ -56,6 +57,21 @@ def summarize_videos(df):
     return df.groupby(["split", "label"]).agg(clips=("duration_s", "size"), duration_mean=("duration_s", "mean"))
 
 
+def load_video_index(root, splits_csv):
+    """Read old/new clean splits without changing their IDs, membership or hash."""
+    df = pd.read_csv(splits_csv)
+    required = {'video', 'label', 'split', 'relpath'}
+    if not required <= set(df):
+        raise ValueError('Split CSV is missing video/label/split/relpath columns')
+    fields = ['readable', 'fps', 'n_frames', 'width', 'height', 'duration_s']
+    if any(field not in df or df[field].isna().any() for field in fields):
+        metadata = pd.DataFrame([probe_video(Path(root) / rel) for rel in df.relpath], index=df.index)
+        if not metadata['readable'].all() or (metadata['fps'] <= 0).any():
+            raise ValueError('EDA source contains unreadable videos or invalid FPS')
+        df = df.drop(columns=fields, errors='ignore').join(metadata)
+    return df
+
+#2lay ra cac clip trung nhau theo dHash, tra ve danh sach cac nhom clip trung nhau duoc luu clips.csv
 def analyze_clips(df, root, n_samples=3, detector=None):
     """Tinh chat luong anh, chuyen dong, dHash va so nguoi cho tung clip."""
     rows = []
@@ -111,12 +127,13 @@ def plot_samples(df, root, out_path, per_class=4, seed=42):
     fig.tight_layout()
     fig.savefig(out_path, dpi=150)
     plt.close(fig)
-
-
+    
+#4. xuat cac nhom co 2 clip tro len vao file duplicates.csv de kiem tra lai
+#kiem tra tap du lieu va dau ra
 def run_eda(root, splits_csv, out_dir, detector=None):
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    df = pd.read_csv(splits_csv)
+    df = load_video_index(root, splits_csv)
 
     summary = summarize_videos(df)
     summary.to_csv(out / "summary.csv")
@@ -161,3 +178,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+#dhash chi xuat danh sach nghi trung chu chua tu xoa clip hay chia tap du lieu

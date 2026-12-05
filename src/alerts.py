@@ -12,18 +12,28 @@ from PIL import Image, ImageDraw, ImageFont
 
 class AlertConfirmation:
     """Require consecutive above-threshold predictions before raising an alert."""
-    def __init__(self, seconds=1.0):
+    def __init__(self, seconds=1.0, min_predictions=1, max_gap=float("inf")):
         self.seconds = seconds
+        self.min_predictions = min_predictions
+        self.max_gap = max_gap
         self.since = None
+        self.previous = None
+        self.count = 0
 
     def update(self, above_threshold, now=None):
         now = time.monotonic() if now is None else now
+        if self.previous is not None and now - self.previous > self.max_gap:
+            self.since = None
+            self.count = 0
+        self.previous = now
         if not above_threshold:
             self.since = None
+            self.count = 0
             return False
         if self.since is None:
             self.since = now
-        return now - self.since >= self.seconds
+        self.count += 1
+        return now - self.since >= self.seconds and self.count >= self.min_predictions
 
 
 class VoiceAlert:

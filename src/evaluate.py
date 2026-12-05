@@ -25,11 +25,41 @@ from prepare_data import read_image
 from train_utils import default_device, predict_clips
 
 
-def per_second(fn, repeats=30):
+def reviewed_test_metadata(results_dir, splits_path, predictions):
+    """Bind metrics to the reviewed split and disclose changes to official test."""
+    provenance_path = Path(results_dir) / 'data_review' / 'data_provenance.json'
+    if not provenance_path.is_file():
+        return {}
+    provenance = json.loads(provenance_path.read_text(encoding='utf-8'))
+    split_hash = file_hash(splits_path)
+    if provenance.get('splits_sha256') and provenance['splits_sha256'] != split_hash:
+        raise ValueError('Evaluation split differs from reviewed provenance')
+    splits = pd.read_csv(splits_path)
+    test = splits[splits.split == 'test']
+    expected = set(zip(test.video, (test.label == 'Fight').astype(int)))
+    actual = set(zip(predictions.video, predictions.label.astype(int)))
+    if expected != actual or len(predictions) != len(expected):
+        raise ValueError('Evaluated test clips do not match reviewed split')
+    preserved = provenance.get('official_test_preserved', True)
+    return dict(test_policy=provenance.get('test_policy', 'official'),
+                evaluation_dataset='official_test' if preserved else 'reviewed_test_subset',
+                official_test_preserved=preserved,
+                official_test_original_count=provenance.get('official_test_original_count', len(test)),
+                excluded_test_count=len(provenance.get('excluded_test', [])),
+                reviewed_splits_sha256=split_hash,
+                evaluation_note=provenance.get('evaluation_note', 'Original official test retained'))
+
+
+def per_second(fn, repeats=30, device="cpu"):
+    synchronize = torch.device(device).type == "cuda"
     fn()  # lan dau thuong cham hon do khoi tao
+    if synchronize:
+        torch.cuda.synchronize(device)
     start = time.perf_counter()
     for _ in range(repeats):
         fn()
+    if synchronize:
+        torch.cuda.synchronize(device)
     return repeats / (time.perf_counter() - start)
 
 
@@ -59,7 +89,7 @@ def evaluate_torch(args, device):
         model(sample)
 
     frames_per_call = sample.shape[1] if args.model == "m3" else 1
-    return predict("val"), predict("test"), per_second(forward) * frames_per_call
+    return predict("val"), predict("test"), per_second(forward, device=device) * frames_per_call
 
 
 def evaluate_yolo(args, device):
@@ -80,7 +110,7 @@ def evaluate_yolo(args, device):
         return aggregate_clips(pd.DataFrame(rows))
 
     image = read_image(list_clips(args.frames, "test")[0]["frames"][0])
-    fps = per_second(lambda: model.predict(image, imgsz=args.image_size, device=device, verbose=False))
+    fps = per_second(lambda: model.predict(image, imgsz=args.image_size, device=device, verbose=False), device=device)
     return predict("val"), predict("test"), fps
 
 
@@ -93,7 +123,7 @@ def add_detector_time(fps, args, device):
 
     detector = YOLO(str(args.yolo_weights))
     image = read_image(list_clips(args.full_frames, "test")[0]["frames"][0])
-    detector_fps = per_second(lambda: detector.predict(image, classes=[0], device=device, verbose=False))
+    detector_fps = per_second(lambda: detector.predict(image, classes=[0], device=device, verbose=False), device=device)
     return 1 / (1 / fps + 1 / detector_fps)
 
 
@@ -130,7 +160,7 @@ def main():
     parser.add_argument("--image-size", type=int, default=224)
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--yolo-weights", help="Trong so phat hien nguoi, chi dung voi m3")
-    parser.add_argument("--threshold-strategy", choices=("f2", "f1", "precision_at_recall"), default="f2")
+    parser.add_argument("--threshold-strategy", choices=("f2", "f1", "accuracy", "precision_at_recall"), default="f1")
     parser.add_argument("--min-recall", type=float, default=.9)
     parser.add_argument("--splits", default="splits/splits.csv")
     args = parser.parse_args()
@@ -163,6 +193,7 @@ def main():
         threshold_selected_on="val",
         checkpoint_sha256=file_hash(args.ckpt),
     )
+    metrics.update(reviewed_test_metadata(args.results, args.splits, test_clips))
     (out / "metrics.json").write_text(json.dumps(metrics, indent=2))
     test_clips.to_csv(out / "preds_test.csv", index=False)
     val_clips.to_csv(out / "preds_val.csv", index=False)
