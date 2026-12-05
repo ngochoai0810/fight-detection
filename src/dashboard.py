@@ -520,6 +520,10 @@ def handler(root):
             parsed = urlparse(self.path)
             route = parsed.path
 
+            if route in ("/assets/favicon.svg", "/favicon.ico"):
+                self._serve_media(ASSETS_DIR / "favicon.svg", "image/svg+xml")
+                return
+
             if route in ("/assets/dashboard.css", "/assets/detection.js", "/assets/camera.js", "/assets/evidence.js"):
                 asset = ASSETS_DIR / route.rsplit("/", 1)[-1]
                 content_type = "text/css; charset=utf-8" if asset.suffix == ".css" else "text/javascript; charset=utf-8"
