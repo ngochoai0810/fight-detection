@@ -39,7 +39,7 @@ def test_camera_falls_back_after_first_frame_failure(monkeypatch):
         def isOpened(self):
             return True
         def read(self):
-            return (False, None) if self.backend == inference.cv2.CAP_DSHOW else (True, np.zeros((2, 2, 3)))
+            return (False, None) if self.backend == inference.cv2.CAP_MSMF else (True, np.zeros((2, 2, 3)))
         def release(self):
             self.released = True
         def getBackendName(self):
@@ -49,6 +49,93 @@ def test_camera_falls_back_after_first_frame_failure(monkeypatch):
     assert calls[0].released
     assert cap is calls[1]
     assert frame.shape == (2, 2, 3)
+
+
+@pytest.mark.parametrize("failure", ["empty", "exception"])
+def test_camera_reopens_with_defaults_if_requested_format_fails(monkeypatch, failure):
+    import inference
+    import numpy as np
+    calls = []
+
+    class Capture:
+        def __init__(self, source, backend):
+            self.configured = False
+            self.released = False
+            calls.append(self)
+        def isOpened(self):
+            return True
+        def set(self, *args):
+            self.configured = True
+        def read(self):
+            if self.configured:
+                if failure == "exception":
+                    raise inference.cv2.error("Unsupported format")
+                return False, None
+            return True, np.zeros((2, 2, 3))
+        def release(self):
+            self.released = True
+        def getBackendName(self):
+            return "mock"
+
+    monkeypatch.setattr(inference.cv2, "VideoCapture", Capture)
+    monkeypatch.setattr(inference.time, "sleep", lambda seconds: None)
+    cap, frame = inference.open_capture(0, "dshow", 640, 480, True)
+    assert len(calls) == 2
+    assert calls[0].released
+    assert cap is calls[1] and not cap.released
+    assert not cap.configured
+    assert frame.shape == (2, 2, 3)
+
+
+def test_camera_retries_when_device_is_temporarily_unavailable(monkeypatch):
+    import inference
+    import numpy as np
+    captures = []
+
+    class Capture:
+        def __init__(self, *args):
+            self.available = bool(captures)
+            self.released = False
+            captures.append(self)
+        def isOpened(self):
+            return self.available
+        def read(self):
+            return True, np.zeros((2, 2, 3))
+        def release(self):
+            self.released = True
+        def getBackendName(self):
+            return "mock"
+
+    delays = []
+    monkeypatch.setattr(inference.cv2, "VideoCapture", Capture)
+    monkeypatch.setattr(inference.time, "sleep", delays.append)
+    cap, _ = inference.open_capture(0, "msmf")
+    assert cap is captures[1]
+    assert captures[0].released
+    assert delays == [.3]
+
+
+def test_camera_waits_for_startup_frames(monkeypatch):
+    import inference
+    import numpy as np
+
+    class Capture:
+        reads = 0
+        def isOpened(self):
+            return True
+        def read(self):
+            self.reads += 1
+            return (False, None) if self.reads < 3 else (True, np.zeros((2, 2, 3)))
+        def getBackendName(self):
+            return "mock"
+        def release(self):
+            pytest.fail("Working camera was released")
+
+    capture = Capture()
+    monkeypatch.setattr(inference.cv2, "VideoCapture", lambda *args: capture)
+    monkeypatch.setattr(inference.time, "sleep", lambda seconds: None)
+    assert inference.open_capture(0, "dshow")[0] is capture
+    assert capture.reads == 3
 
 
 def test_dashboard_pipeline_callback_stop_releases_camera_and_finalizes_session(tmp_path, monkeypatch):

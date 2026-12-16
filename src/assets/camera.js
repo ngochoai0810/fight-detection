@@ -9,7 +9,10 @@
     function renderCamera(state) {
       const busy = ['starting','running','stopping'].includes(state.status);
       start.disabled = busy; stop.disabled = !busy || state.status === 'stopping';
-      ['cameraSource','cameraModel','cameraThreshold','cameraWindow','cameraMeasure','cameraM3Profile','cameraAlertHold'].forEach(id => document.getElementById(id).disabled = busy);
+      ['cameraSource','cameraModel','cameraThreshold','cameraWindow','cameraMeasure','cameraM3Profile','cameraAlertHold'].forEach(id => {
+        const input = document.getElementById(id);
+        if (input) input.disabled = busy;
+      });
       if (busy) {
         document.getElementById('cameraModel').value = state.model;
         document.getElementById('cameraSource').value = String(state.source);
@@ -23,7 +26,19 @@
       if (state.status === 'running') {
         if (!stream.getAttribute('src')) stream.src = '/api/camera/stream?t=' + Date.now();
         stream.hidden = false; placeholder.hidden = true;
-        status.textContent = !state.ready ? 'Đang lấy cửa sổ M3: ' + (state.window_coverage || 0).toFixed(1) + '/' + (state.window_seconds || 5) + ' giây…' : state.active ? 'Phát hiện đánh nhau. Đang lưu clip bằng chứng.' : state.pending ? 'Điểm vượt ngưỡng. Đang chờ xác nhận cảnh báo…' : 'Đang quan sát · Ngưỡng ' + (state.threshold * 100).toFixed(1) + '%';
+        if (!state.ready) {
+          status.textContent = state.model === 'm3'
+            ? 'Đang lấy cửa sổ M3 mới: ' + (state.window_coverage || 0).toFixed(1) + '/' + (state.window_seconds || 5) + ' giây…'
+            : 'Đang chờ dự đoán mới từ camera…';
+        } else if (state.active) {
+          status.textContent = 'Phát hiện đánh nhau. Đang lưu clip bằng chứng.';
+        } else if (state.pending) {
+          status.textContent = 'Đang xác nhận: ' + (state.confirmation_count || 0) + '/' + (state.min_alert_predictions || 3)
+            + ' dự đoán mới · ' + (state.confirmation_elapsed || 0).toFixed(1) + '/' + (state.alert_hold || 0).toFixed(1) + ' giây.';
+        } else {
+          status.textContent = 'Đang quan sát · Ngưỡng ' + (state.threshold * 100).toFixed(1) + '%'
+            + (state.latest_score == null ? '' : ' · Điểm mới nhất ' + (state.latest_score * 100).toFixed(1) + '%');
+        }
       } else {
         stream.removeAttribute('src'); stream.hidden = true; placeholder.hidden = false;
         status.textContent = state.status === 'failed' ? 'Không thể chạy camera: ' + state.error : state.status === 'starting' ? 'Đang tải model và mở camera…' : state.status === 'stopping' ? 'Đang dừng và hoàn tất clip bằng chứng…' : 'Camera đã tắt. Bạn có thể bắt đầu phiên mới.';
@@ -59,11 +74,12 @@
       event.preventDefault();
       const threshold = document.getElementById('cameraThreshold').value;
       const hold = document.getElementById('cameraAlertHold').value;
-      control('start', {source:Number(document.getElementById('cameraSource').value),model:document.getElementById('cameraModel').value,threshold:threshold === '' ? null : Number(threshold),window_seconds:Number(document.getElementById('cameraWindow').value),measure:document.getElementById('cameraMeasure').checked,m3_profile:document.getElementById('cameraM3Profile').value,alert_hold:hold === '' ? null : Number(hold)});
+      control('start', {source:Number(document.getElementById('cameraSource').value),model:document.getElementById('cameraModel').value,threshold:threshold === '' ? null : Number(threshold),window_seconds:Number(document.getElementById('cameraWindow').value),measure:document.getElementById('cameraMeasure')?.checked === true,m3_profile:document.getElementById('cameraM3Profile').value,alert_hold:hold === '' ? null : Number(hold)});
     });
     stop.addEventListener('click', () => control('stop'));
     document.getElementById('cameraM3Profile').addEventListener('change', () => {document.getElementById('cameraAlertHold').value = '';});
     async function pollMeasurement() {
+      if (!document.getElementById('cameraMeasurementPanel')) return;
       const response = await fetch('/api/camera/measurement', {cache:'no-store'});
       if (!response.ok) return;
       const measurement = await response.json();

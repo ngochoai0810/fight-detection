@@ -8,69 +8,81 @@ Dự án Python/PyTorch phân loại **Fight / NonFight**, hỗ trợ phân tíc
 | M2 | YOLO11 classification |
 | M3 | YOLO crop vùng người → ResNet18 → LSTM |
 
-## Cài đặt
+## Cài đặt và chạy nhanh (Windows)
 
-Chạy lệnh tại thư mục gốc dự án. Môi trường đã kiểm thử: Python 3.11.
+**1. Chuẩn bị:** cài Python 3.11 (chọn **Add Python to PATH**), tải và giải nén dự án. Mở PowerShell tại thư mục dự án rồi chạy:
 
 ```powershell
-cd D:\fight-detection
-python -m pip install -r requirements.txt
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-`requirements.txt` dùng cho dashboard và nhận diện. Các nhóm bổ sung:
-
-| Mục đích | File cài đặt |
-| --- | --- |
-| Huấn luyện, EDA, đánh giá | `requirements/train.txt` |
-| Kiểm thử | `requirements/test.txt` |
-| Tạo/chạy notebook | `requirements/notebooks.txt` |
-
-Phiên bản thư viện local đã kiểm thử được ghi trong `requirements/constraints-local.txt`.
-Để cài theo các phiên bản này, thêm `-c requirements/constraints-local.txt` vào lệnh pip.
-Đây là danh sách phiên bản dependency trực tiếp, không phải bản khóa toàn bộ môi trường.
-
-Chuẩn bị checkpoint đã huấn luyện cho model muốn sử dụng:
+**2. Chép trọng số đã huấn luyện** do người bàn giao cung cấp vào đúng vị trí bên dưới. Nếu nhận `results.zip`, giải nén để có `results/m3/best.pt`, tránh lồng thành `results/results/`.
 
 ```text
-results/
-├── m1/best.pt
-├── m2/best.pt
-└── m3/best.pt
-yolo11n.pt          # Bắt buộc cho M3; dùng khoanh vùng người cho M1/M2 nếu có
+fight-detection/
+├── results/
+│   └── m3/
+│       ├── best.pt
+│       └── metrics.json
+└── yolo11n.pt
 ```
 
-Đặt `metrics.json` tương ứng cùng thư mục checkpoint để tự đọc ngưỡng Fight. Nếu thiếu, ngưỡng mặc định là `0.5`. Dữ liệu, trọng số và kết quả trong `results/`, `runs/` được bỏ qua bởi Git; cần chuẩn bị riêng trên máy.
+Đây là bộ tối thiểu để chạy M3. Muốn dùng M1/M2, chép thêm `best.pt` và `metrics.json` tương ứng vào `results/m1/` hoặc `results/m2/`. Trọng số không đi kèm khi tải mã nguồn từ Git; dùng checkpoint và metrics cùng một bộ kết quả.
 
-## Chạy dashboard
+**3. Chạy ứng dụng:**
 
 ```powershell
-python tools/setup_telegram.py
-python src/dashboard.py
+.\.venv\Scripts\python.exe src/dashboard.py
 ```
 
-Mở **http://127.0.0.1:8501**. Dashboard tự chạy model, không cần mở terminal thứ hai.
+Mở **http://127.0.0.1:8501**, chọn **M3**, sau đó:
 
-- **Video:** chọn file tối đa 1 GB, chọn model rồi bấm **Phân tích video**. Khi hoàn tất, xem video kết quả và các clip cảnh báo.
-- **Camera:** tại **Camera trực tiếp**, chọn camera `0` hoặc `1` nếu dùng USB, chọn model rồi bấm **Bật camera**. Hình trực tiếp hiển thị khung nhận diện, điểm Fight và FPS. Bấm **Tắt camera** để kết thúc phiên.
-- **Bằng chứng:** xem clip cảnh báo, duyệt đúng/báo nhầm, thêm ghi chú, xác thực SHA-256 và xuất CSV/JSON.
+- **Video:** chọn file → **Phân tích video** → xem kết quả.
+- **Camera trực tiếp:** chọn camera `0` (thử `1` nếu dùng USB) → **Bật camera**. Chờ mô hình lấy đủ 16 frame trong cửa sổ mặc định 5 giây trước khi nhận diện.
 
-Mỗi lần chạy camera hoặc phân tích một file video. Camera là thiết bị gắn với máy chạy dashboard và tiếp tục chạy khi tải lại/đóng tab; bấm **Tắt camera** hoặc dừng dashboard bằng `Ctrl+C` để kết thúc.
+Bấm **Tắt camera** để kết thúc camera; nhấn `Ctrl+C` trong PowerShell để dừng ứng dụng. Đóng tab trình duyệt không dừng camera. Kết quả lưu tại `runs/live/`.
 
-M1 phù hợp để thử trên CPU. M3 cần đủ 16 frame lấy mẫu trước khi dự đoán. Tốc độ thực tế phụ thuộc cấu hình máy.
+**Lần sau mở lại:** chỉ cần mở PowerShell tại thư mục dự án và chạy lệnh ở bước 3.
 
-Đổi cổng hoặc thư mục lưu:
+**Telegram (tùy chọn):** chạy lệnh dưới đây, nhập bot token và chat ID của người nhận, rồi khởi động lại ứng dụng. Xem hướng dẫn tạo bot ở [Cảnh báo Telegram](#cảnh-báo-telegram).
 
 ```powershell
-python src/dashboard.py --port 8502 --output-dir runs/demo
+.\.venv\Scripts\python.exe tools/setup_telegram.py
 ```
 
-Mặc định `runs/live/` lưu video kết quả, clip bằng chứng, ảnh thumbnail, `history.sqlite` và nhật ký. Các file này không tự xóa.
+Không chia sẻ file `.env.telegram` của bạn khi bàn giao dự án.
+
+**Lỗi thường gặp:** thiếu model → kiểm tra đường dẫn ở bước 2; không mở được camera → đóng ứng dụng đang dùng camera và thử chỉ số khác; cổng bận → thêm `--port 8502` vào lệnh chạy rồi mở `http://127.0.0.1:8502`.
+
+Các gói bổ sung dành cho huấn luyện, kiểm thử và notebook nằm trong `requirements/`. Phiên bản thư viện local đã kiểm thử nằm ở `requirements/constraints-local.txt` (không phải bản khóa toàn bộ môi trường).
+
+## Đo bằng video ghi sẵn
+
+Mở **http://127.0.0.1:8501/benchmark** hoặc bấm **Đo kiểm** trên dashboard.
+Trang đo kiểm tách riêng khỏi trang dashboard.
+
+1. Chọn video (tối đa 1 GB); có thể xem video gốc trên trang để xác định mốc thời gian.
+2. Nhập nhãn thực tế trước khi đo, mỗi dòng `giây bắt đầu,giây kết thúc,nhãn`, không có dòng tiêu đề. Ví dụ:
+
+   ```text
+   0,20,NonFight
+   20,30,Fight
+   30,60,NonFight
+   ```
+
+3. Chọn mô hình và cấu hình M3, bấm **Bắt đầu đo**. Telegram tự tắt trong phiên đo.
+4. Xem video kết quả, số Fight phát hiện/bỏ sót, cảnh báo giả/giờ, độ trễ theo thời gian video và FPS xử lý. Tải báo cáo/JSON/CSV frame/nhãn/cấu hình ngay trên trang.
+
+Các đoạn nhãn phải tăng theo thời gian và không chồng lấn. Khoảng trống, `Unknown` và thời gian mô hình khởi động được loại khỏi thời lượng đo; nhãn vượt cuối video được cắt và ghi cảnh báo. Các đoạn cùng nhãn liền nhau được gộp. Giới hạn nhãn trên dashboard là 8 KB.
+
+Báo cáo lưu ở `runs/live/benchmarks/<id>/`. Độ trễ cảnh báo tính theo giây trong video, FPS tính theo thời gian xử lý các frame có nhãn trên máy (không gồm tải mô hình). Đây là phép đo video ghi sẵn, chưa đại diện độ trễ camera trực tiếp hoặc Telegram. Đừng lấy nhãn từ đầu ra AI. Dashboard vẫn chỉ xử lý một video hoặc một camera mỗi lần.
 
 ## Đo camera thật có gán nhãn
 
-Dùng chính `python src/dashboard.py`, tại `http://127.0.0.1:8501` → **Camera trực tiếp**:
+Dùng chính `python src/dashboard.py`, mở **http://127.0.0.1:8501/benchmark#camera** → **Đo camera có gán nhãn**. Phần gán nhãn, chỉ số đo và tải báo cáo nằm ở trang Đo kiểm; dashboard chỉ có camera quan sát thông thường.
 
-1. Chọn camera USB (ví dụ 1), M3, để ngưỡng tự động và cửa sổ 5 giây. Tích **Đo camera có gán nhãn**, rồi bật camera. Telegram tắt trong chế độ này.
+1. Chọn camera USB (ví dụ 1), M3, để ngưỡng tự động và cửa sổ 5 giây, rồi bật camera. Trang này luôn bật chế độ đo có gán nhãn và tắt Telegram trong phiên đo.
 2. Chờ mô hình sẵn sàng, bấm **NonFight** khi quan sát hành vi bình thường. Bấm **Bắt đầu Fight** đúng lúc bắt đầu xô xát mô phỏng an toàn; nên có người thứ hai phụ trách gán nhãn theo tình huống thật, không theo dự đoán AI.
 3. Kết thúc tình huống thì chuyển về NonFight. Dùng **Tạm loại khỏi đo** khi chuẩn bị hoặc không chắc nhãn. Chờ cảnh báo tắt trước thử nghiệm Fight kế tiếp.
 4. Thu thăm dò tối thiểu 10 phút NonFight và 5 thử nghiệm Fight (10–15 giây/lần). 30–60 phút NonFight cho ước lượng cảnh báo giả hữu ích hơn. Ghi chú điều kiện ánh sáng, khoảng cách, số người và kịch bản.
@@ -80,7 +92,9 @@ FPS là throughput xử lý trong khoảng có nhãn, không phải FPS danh đ�
 
 ## M3: tăng tốc và đo lại có đối chứng
 
-Trong **Camera trực tiếp**, chọn M3 và cấu hình:
+Camera ở cả M1/M2/M3 hiện yêu cầu tối thiểu 3 dự đoán mới liên tiếp; điểm mới nhất và điểm trung bình đều phải vượt ngưỡng trong thời gian xác nhận đã chọn. Các frame dùng lại điểm cũ không được tính là dự đoán mới. Khi dự đoán gián đoạn quá 2 giây, hệ thống tắt cảnh báo, bỏ điểm cũ và bắt đầu xác nhận lại; M3 phải lấy lại toàn bộ cửa sổ. Ngay cả khi đặt xác nhận 0 giây, camera vẫn cần 3 dự đoán mới. Dashboard hiển thị số dự đoán và thời gian đã xác nhận. Cơ chế này chặn cảnh báo do điểm cũ, nhưng chưa chứng minh mức giảm báo nhầm trên camera thật; có thể tăng độ trễ hoặc bỏ sót. Ngưỡng và trọng số được giữ theo cấu hình đã chọn. Video ghi sẵn ở cấu hình Gốc/Tăng tốc giữ cách xác nhận cũ để đối chứng; JSON cấu hình phiên lưu `alert_policy`, `min_alert_predictions` và `max_prediction_gap` để phân biệt.
+
+Trong trang **Đo kiểm** → **Đo camera có gán nhãn** (`/benchmark#camera`), chọn M3 và cấu hình:
 
 | Cấu hình | Xử lý CNN | Ngưỡng khi để trống | Xác nhận khi để trống |
 | --- | --- | --- | --- |

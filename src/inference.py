@@ -53,6 +53,8 @@ def parse_args():
     parser.add_argument("--output-dir", default="runs/live", help="Thu muc clip bang chung, log va hieu nang")
     parser.add_argument("--device", type=str, default=None, help="cuda hoac cpu (mac dinh tu chon)")
     parser.add_argument("--metrics", help="metrics.json chua threshold validation; mac dinh canh checkpoint")
+    parser.add_argument("--measurement-labels", help="CSV nhan video: start_seconds,end_seconds,Fight|NonFight|Unknown (khong header)")
+    parser.add_argument("--measurement-output", help="Thu muc bao cao do video co nhan")
     parser.add_argument("--camera-backend", choices=["auto", "dshow", "msmf"], default="auto")
     parser.add_argument("--camera-width", type=int, default=1280, help="Do rong camera mong muon")
     parser.add_argument("--camera-height", type=int, default=720, help="Do cao camera mong muon")
@@ -64,6 +66,8 @@ def parse_args():
     parser.add_argument("--no-boxes", action="store_true", help="Tat YOLO khoanh vung doi tuong bo sung cho M1/M2")
     parser.add_argument("--headless", action="store_true", help="Chay khong mo cua so cv2.imshow (phu hop xu ly batch/server)")
     args = parser.parse_args()
+    if bool(args.measurement_labels) != bool(args.measurement_output):
+        parser.error("Can ca --measurement-labels va --measurement-output")
     if args.alert_hold is not None and not 0 <= args.alert_hold <= 60:
         parser.error("alert-hold phai trong [0, 60]")
     if not 0 <= args.pre_seconds <= 15:
@@ -154,24 +158,45 @@ def open_capture(source, backend="auto", width=None, height=None, mjpg=False):
     backends = {"auto": cv2.CAP_ANY, "dshow": cv2.CAP_DSHOW, "msmf": cv2.CAP_MSMF}
     candidates = [backend]
     if backend == "auto" and isinstance(source, int) and os.name == "nt":
-        candidates = ["dshow", "msmf", "auto"]
-    for name in candidates:
-        cap = cv2.VideoCapture(source, backends[name])
-        if cap.isOpened():
-            if isinstance(source, int):
-                if mjpg:
-                    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-                if width is not None:
-                    cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-                if height is not None:
-                    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
-            ok, frame = cap.read()
-            if ok and frame is not None and frame.size:
-                print(f"[*] Camera/video backend: {cap.getBackendName()}")
-                print(f"[*] Do phan giai thuc te: {frame.shape[1]}x{frame.shape[0]}")
-                return cap, frame
-        cap.release()
-        print(f"[!] Khong doc duoc frame voi backend {name}")
+        candidates = ["msmf", "dshow", "auto"]
+    is_camera = isinstance(source, int)
+    configured = is_camera and (mjpg or width is not None or height is not None)
+    # UVC drivers may need a short recovery period after a previous session.
+    attempts = candidates * (2 if is_camera else 1)
+    for backend_attempt, name in enumerate(attempts):
+        if is_camera and backend_attempt:
+            time.sleep(.3)
+        # Some UVC cameras open successfully but cannot stream the requested
+        # codec/resolution. Reopen with device defaults before changing backend.
+        for use_settings in ([True, False] if configured else [False]):
+            cap = cv2.VideoCapture(source, backends[name])
+            accepted = False
+            try:
+                if cap.isOpened():
+                    if use_settings:
+                        if mjpg:
+                            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+                        if width is not None:
+                            cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+                        if height is not None:
+                            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+                    for attempt in range(5 if is_camera else 1):
+                        ok, frame = cap.read()
+                        if ok and frame is not None and frame.size:
+                            print(f"[*] Camera/video backend: {cap.getBackendName()}")
+                            print(f"[*] Do phan giai thuc te: {frame.shape[1]}x{frame.shape[0]}")
+                            accepted = True
+                            return cap, frame
+                        if is_camera and attempt < 4:
+                            time.sleep(.05)
+            except cv2.error as exc:
+                print(f"[!] Camera backend {name}: {exc}")
+            finally:
+                if not accepted:
+                    cap.release()
+            print(f"[!] Khong doc duoc frame voi backend {name} ({'requested' if use_settings else 'default'})")
+            if is_camera and use_settings:
+                time.sleep(.3)
     raise RuntimeError(
         f"Khong doc duoc camera/video: {source}. Dong ung dung dang dung camera, "
         "kiem tra quyen Camera cua Windows hoac thu --source 1."
@@ -184,6 +209,9 @@ def run_inference(args, on_frame=None, stop_event=None):
     if args.m3_profile not in ("original", "fast", "guarded"):
         raise ValueError("M3 profile khong hop le")
     guarded = args.m3_profile == "guarded"
+    # Live sources need fresh evidence even when using M1/M2 or the original M3.
+    live_source = args.source.isdigit() or not Path(args.source).is_file()
+    fresh_confirmation = guarded or live_source
     explicit_threshold = args.threshold is not None
     args.threshold = resolve_threshold(args)
     if guarded and not explicit_threshold:
@@ -191,7 +219,9 @@ def run_inference(args, on_frame=None, stop_event=None):
     args.alert_hold = getattr(args, "alert_hold", None)
     if args.alert_hold is None:
         args.alert_hold = 2.0 if guarded else 1.0
-    args.min_alert_predictions = 3 if guarded else 1
+    args.min_alert_predictions = 3 if fresh_confirmation else 1
+    args.max_prediction_gap = 2.0 if fresh_confirmation else None
+    args.alert_policy = "fresh_predictions" if fresh_confirmation else "legacy_file"
     print(f"[*] M3 profile: {args.m3_profile}; hold={args.alert_hold}s; min_predictions={args.min_alert_predictions}")
     print(f"[*] Threshold: {args.threshold:.6f}")
     device = torch.device(args.device if args.device else ("cuda" if torch.cuda.is_available() else "cpu"))
@@ -212,7 +242,8 @@ def run_inference(args, on_frame=None, stop_event=None):
 
     tracker = BehaviorTracker()
     overlay = AlertOverlay()
-    confirmation = AlertConfirmation(args.alert_hold, min_predictions=args.min_alert_predictions, max_gap=2.0 if guarded else float("inf"))
+    confirmation = AlertConfirmation(args.alert_hold, min_predictions=args.min_alert_predictions,
+                                     max_gap=args.max_prediction_gap or float("inf"))
     is_fight = False
     voice = VoiceAlert(enabled=not args.no_voice, cooldown=args.voice_cooldown)
     telegram = TelegramAlert() if getattr(args, "no_telegram", False) else TelegramAlert.from_env()
@@ -275,6 +306,15 @@ def run_inference(args, on_frame=None, stop_event=None):
             fps_display = (len(fps_times) - 1) / max(fps_times[-1] - fps_times[0], 1e-5) if len(fps_times) > 1 else 0.0
 
             predicted = False
+            if (fresh_confirmation and last_prediction_time is not None
+                    and frame_time - last_prediction_time > args.max_prediction_gap):
+                # Discard old high scores before accepting a prediction after a stall.
+                prob_history.clear()
+                if args.model == "m3":
+                    window.reset()
+                confirmation.update(False, now=frame_time)
+                is_fight = False
+                last_prediction_time = None
             if frame_idx % args.stride == 0:
                 inference_started = time.perf_counter()
                 person_boxes = person_locator(raw_frame) if person_locator is not None else []
@@ -333,10 +373,10 @@ def run_inference(args, on_frame=None, stop_event=None):
 
             if predicted:
                 last_prediction_time = frame_time
-            stale = guarded and last_prediction_time is not None and frame_time - last_prediction_time > 2.0
+            stale = fresh_confirmation and last_prediction_time is not None and frame_time - last_prediction_time > args.max_prediction_gap
             ready = bool(prob_history) and not stale
             above_threshold = ready and smoothed_prob >= args.threshold
-            if guarded:
+            if fresh_confirmation:
                 above_threshold = above_threshold and fight_prob >= args.threshold
                 if predicted or not ready:
                     is_fight = confirmation.update(above_threshold, now=frame_time)
@@ -381,10 +421,15 @@ def run_inference(args, on_frame=None, stop_event=None):
                     "frame_started_monotonic": frame_started_monotonic,
                     "captured_monotonic": curr_time, "frame_index": frame_idx,
                     "source_fps": source_fps,
+                    "media_seconds": frame_time if file_source else None,
                     "device": str(device), "resolution": [raw_frame.shape[1], raw_frame.shape[0]],
                     "m3_profile": args.m3_profile, "alert_hold": args.alert_hold,
                     "min_alert_predictions": args.min_alert_predictions,
+                    "max_prediction_gap": args.max_prediction_gap, "alert_policy": args.alert_policy,
                     "score": smoothed_prob, "threshold": args.threshold,
+                    "latest_score": fight_prob if ready else None,
+                    "confirmation_count": confirmation.count,
+                    "confirmation_elapsed": max(0., frame_time - confirmation.since) if confirmation.since is not None else 0.,
                     "active": is_fight, "pending": pending, "ready": ready,
                     "fps": fps_display, "model": args.model,
                     "window_seconds": args.window_seconds if args.model == "m3" else None,
@@ -408,7 +453,21 @@ def run_inference(args, on_frame=None, stop_event=None):
 
 
 def main():
-    run_inference(parse_args())
+    args = parse_args()
+    if not args.measurement_labels:
+        run_inference(args)
+        return
+    if not Path(args.source).is_file():
+        raise ValueError('Đo video yêu cầu file video ghi sẵn')
+    from video_benchmark import VideoMeasurement
+    args.no_telegram = True
+    measurement = VideoMeasurement(args.measurement_output, args, Path(args.measurement_labels).read_text(encoding='utf-8-sig'))
+    status = 'failed'
+    try:
+        run_inference(args, on_frame=measurement.record)
+        status = 'completed'
+    finally:
+        measurement.finish(status)
 
 
 if __name__ == "__main__":

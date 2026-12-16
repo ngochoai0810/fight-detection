@@ -9,8 +9,17 @@ import cv2
 import numpy as np
 import pytest
 
-from dashboard import handler
+from dashboard import DashboardServer, handler
 from live_camera import LiveCamera
+
+
+def test_dashboard_rejects_second_server_on_same_port(tmp_path):
+    server = DashboardServer(("127.0.0.1", 0), handler(tmp_path))
+    try:
+        with pytest.raises(OSError):
+            DashboardServer(server.server_address, handler(tmp_path))
+    finally:
+        server.server_close()
 
 
 def fixture_camera(tmp_path, runner):

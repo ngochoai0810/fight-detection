@@ -43,6 +43,7 @@
       <span id="liveText">Đồng bộ · 3 giây</span>
     </button>
     <button class="btn btn-sm" id="btnRefresh">Làm mới</button>
+    <a class="btn btn-sm" href="/benchmark">Đo kiểm</a>
     <a class="btn btn-sm" href="/api/export.csv" download="fight_alerts_log.csv">Xuất CSV</a>
     <a class="btn btn-sm" href="/api/export.json" download="fight_alerts_report.json">Xuất JSON</a>
   </div>
@@ -104,7 +105,7 @@
     </form>
     <video id="detectResult" aria-label="Video kết quả phân tích" class="detection-result" controls playsinline></video>
   </section>
-  <script src="/assets/detection.js" defer></script>
+  <script src="/assets/detection.js?v=video-benchmark-1" defer></script>
   <section class="panel camera-panel" id="camera" data-chapter aria-labelledby="cameraTitle">
     <div class="panel-header">
       <div class="panel-title" id="cameraTitle"><span class="mono" style="color:var(--text-dim);font-size:12px">03 /</span> Camera trực tiếp</div>
@@ -136,27 +137,16 @@
           <label class="field-label" for="cameraAlertHold">XÁC NHẬN LIÊN TỤC (GIÂY, TÙY CHỌN)
             <input id="cameraAlertHold" type="number" min="0" max="60" step="0.5" placeholder="Gốc/tăng tốc: 1; xác nhận chặt: 2">
           </label>
-          <small id="cameraProfileHelp">Chỉ áp dụng cho M3. Xác nhận chặt dùng ngưỡng thử 0,50 nếu để trống, ít nhất 3 dự đoán mới liên tiếp và giữ 2 giây. Có thể tăng bỏ sót; cần đo lại. Cửa sổ vẫn là 5 giây, không đổi trọng số.</small>
-          <label><input id="cameraMeasure" type="checkbox"> Đo camera có gán nhãn (tắt Telegram trong phiên thử)</label>
+          <p><a href="/benchmark#camera">Đo camera có gán nhãn →</a></p>
           <div class="camera-actions"><button class="btn btn-true" id="cameraStart" type="submit">◉ Bật camera</button><button class="btn btn-false" id="cameraStop" type="button" disabled>■ Tắt camera</button></div>
         </form>
         <p id="cameraStatus" class="detection-feedback" role="status" aria-live="polite">Sẵn sàng. M1 phù hợp để thử tốc độ trên CPU.</p>
         <div class="camera-metrics" aria-label="Chỉ số nhận diện trực tiếp"><span>Điểm Fight <b id="cameraScore">—</b></span><span>Tốc độ <b id="cameraFps">—</b></span></div>
-        <div id="cameraMeasurementPanel" hidden>
-          <h3>Đo Fight / NonFight</h3>
-          <p>Chỉ mô phỏng an toàn. Bấm nhãn đúng lúc hành vi bắt đầu, dựa trên tình huống thật. Nhãn Unknown loại khoảng thời gian khỏi đo.</p>
-          <input id="cameraTrialNote" placeholder="Ghi chú tình huống" maxlength="500">
-          <div class="camera-actions"><button type="button" class="btn btn-true" data-camera-label="NonFight">NonFight</button><button type="button" class="btn btn-false" data-camera-label="Fight">Bắt đầu Fight</button><button type="button" class="btn" data-camera-label="Unknown">Tạm loại khỏi đo</button></div>
-          <p id="cameraLabelStatus" role="status">Chưa gán nhãn</p>
-          <pre id="cameraMeasurementStats" style="white-space:pre-wrap"></pre>
-          <p id="cameraMeasurementDownloads" hidden><a href="/api/camera/measurement/report.md" download>Báo cáo</a> · <a href="/api/camera/measurement/summary.json" download>JSON</a> · <a href="/api/camera/measurement/frames.csv" download>CSV frame</a> · <a href="/api/camera/measurement/labels.json" download>Nhãn</a> · <a href="/api/camera/measurement/config.json" download>Cấu hình</a></p>
-          <small>Đo thăm dò: ít nhất 10 phút NonFight, 5 lần Fight khoảng 10–15 giây. Xen kẽ NonFight, chờ cảnh báo tắt trước thử nghiệm mới. Độ trễ tính từ lúc máy chủ nhận nhãn đến cảnh báo xác nhận, chưa gồm Telegram/hiển thị trình duyệt. Tắt camera để xuất kết quả.</small>
-        </div>
         <small>M3 mặc định lấy 16 frame trải đều trong khoảng 5 giây như lúc huấn luyện. Camera tiếp tục chạy khi tải lại trang; nhấn Tắt camera trước khi phân tích file video.</small>
       </div>
     </div>
   </section>
-  <script src="/assets/camera.js" defer></script>
+  <script src="/assets/camera.js?v=separate-measurement-1" defer></script>
   <div class="rec-banner" id="recBanner">
     <div><span class="pulse-rec"></span><span id="recBannerText">Đang lưu clip cảnh báo…</span></div>
     <span class="mono" style="font-size:12px">Clip sẽ tự động khóa mã băm SHA-256 ngay khi kết thúc đợt cảnh báo</span>

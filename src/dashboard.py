@@ -5,6 +5,7 @@ import html
 import io
 import json
 import re
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -16,12 +17,24 @@ from urllib.parse import parse_qs, urlparse
 
 from monitoring import _file_sha256_and_size, connect, remove_evidence_clip, review_event, utc_now
 from live_camera import LiveCamera
+from video_benchmark import parse_intervals
 
 
 HEX_MEDIA_RE = re.compile(r"^/([a-f0-9]{32})\.(mp4|jpg)$")
 HEX_ID_RE = re.compile(r"^[a-f0-9]{32}$")
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 TEMPLATE_PATH = Path(__file__).resolve().parent / "templates/dashboard.html"
+
+
+class DashboardServer(ThreadingHTTPServer):
+    # On Windows, SO_REUSEADDR can let two dashboards bind the same port.
+    # Requests can then reach different camera owners.
+    allow_reuse_address = sys.platform != "win32"
+
+    def server_bind(self):
+        if sys.platform == "win32":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
 
 def _safe_json_loads(raw, default):
@@ -270,10 +283,17 @@ def handler(root):
     job_lock = threading.Lock()
     project = Path(__file__).resolve().parent.parent
 
-    def run_detection(job_id, source, model):
+    def run_detection(job_id, source, model, annotations=None, profile="original"):
         output = root / f"{job_id}.mp4"
         log_path = root / f"{job_id}.log"
+        labels_path = root / f"{job_id}.labels.csv"
         try:
+            extra = []
+            if annotations is not None:
+                labels_path.write_text(annotations, encoding="utf-8")
+                extra = ["--measurement-labels", str(labels_path.resolve()),
+                         "--measurement-output", str((root / "benchmarks" / job_id).resolve()),
+                         "--m3-profile", profile]
             with log_path.open("w", encoding="utf-8") as log:
                 result = subprocess.run(
                     [sys.executable, "-u", str(project / "src/inference.py"),
@@ -281,13 +301,15 @@ def handler(root):
                      "--weights", str(project / f"results/{model}/best.pt"),
                      "--yolo-weights", str(project / "yolo11n.pt"),
                      "--output-dir", str(root.resolve()), "--save", str(output.resolve()),
-                     "--headless", "--no-voice"],
+                     "--headless", "--no-voice", *extra],
                     cwd=str(project), stdout=log, stderr=subprocess.STDOUT,
                     creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
                 )
             with job_lock:
                 if result.returncode == 0 and output.is_file():
                     job.update(status="completed", video=f"/{job_id}.mp4")
+                    if annotations is not None:
+                        job["measurement"] = f"/api/detection/{job_id}/measurement"
                 else:
                     job.update(status="failed", error=log_path.read_text(encoding="utf-8", errors="replace")[-3000:])
         except Exception as exc:
@@ -295,6 +317,7 @@ def handler(root):
                 job.update(status="failed", error=str(exc))
         finally:
             source.unlink(missing_ok=True)
+            labels_path.unlink(missing_ok=True)
 
     class Dashboard(SimpleHTTPRequestHandler):
         def __init__(self, *args, **kwargs):
@@ -405,6 +428,19 @@ def handler(root):
                     self.send_error(403)
                     return
                 model = parse_qs(parsed.query).get("model", ["m3"])[0]
+                annotations = self.headers.get("X-Video-Labels")
+                profile = parse_qs(parsed.query).get("profile", ["original"])[0]
+                try:
+                    if profile not in ("original", "fast", "guarded"):
+                        raise ValueError("Cấu hình M3 không hợp lệ")
+                    if annotations is not None:
+                        if len(annotations) > 8192:
+                            raise ValueError("Nhãn nhập trên dashboard tối đa 8 KB")
+                        annotations = json.loads(annotations)
+                        parse_intervals(annotations)
+                except (ValueError, TypeError) as exc:
+                    self._send_json({"error": str(exc)}, 400)
+                    return
                 if model not in ("m1", "m2", "m3"):
                     self._send_json({"error": "Mô hình không hợp lệ"}, 400)
                     return
@@ -440,7 +476,7 @@ def handler(root):
                             remaining -= len(chunk)
                     with job_lock:
                         job.update(status="running")
-                    threading.Thread(target=run_detection, args=(job_id, source, model), daemon=True).start()
+                    threading.Thread(target=run_detection, args=(job_id, source, model, annotations, profile), daemon=True).start()
                     self._send_json({"id": job_id, "status": "running"}, 202)
                 except Exception as exc:
                     source.unlink(missing_ok=True)
@@ -519,6 +555,34 @@ def handler(root):
         def do_GET(self):
             parsed = urlparse(self.path)
             route = parsed.path
+            if route == "/benchmark":
+                raw = TEMPLATE_PATH.with_name("benchmark.html").read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            measurement_match = re.fullmatch(r"/api/detection/([a-f0-9]{32})/measurement/(report\.md|summary\.json|frames\.csv|labels\.json|config\.json)", route)
+            if measurement_match:
+                job_id, name = measurement_match.groups()
+                directory = root / "benchmarks" / job_id
+                if not (directory / "summary.json").is_file():
+                    self.send_error(409)
+                    return
+                path = directory / name
+                if not path.is_file():
+                    self.send_error(404)
+                    return
+                self.send_response(200)
+                raw = path.read_bytes()
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Disposition", f'attachment; filename="video-{job_id}-{name}"')
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
 
             if route in ("/assets/favicon.svg", "/favicon.ico"):
                 self._serve_media(ASSETS_DIR / "favicon.svg", "image/svg+xml")
@@ -670,7 +734,7 @@ if __name__ == "__main__":
     connect(root).close()
     print(f"Dashboard: http://127.0.0.1:{args.port}", flush=True)
     dashboard_handler = handler(root)
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), dashboard_handler)
+    server = DashboardServer(("127.0.0.1", args.port), dashboard_handler)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

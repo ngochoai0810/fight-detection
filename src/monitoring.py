@@ -186,8 +186,6 @@ def remove_evidence_clip(root, event_id):
             if source.is_file():
                 source.rename(target)
                 moved.append((source, target))
-            elif name == clip:
-                raise FileNotFoundError(clip)
         deleted_at = utc_now()
         db.execute("UPDATE events SET deleted_at=? WHERE id=?", (deleted_at, event_id))
         append_audit_log(

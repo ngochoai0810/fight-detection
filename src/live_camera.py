@@ -65,7 +65,8 @@ class LiveCamera:
                 self.measurement = Measurement(self.root / "benchmarks" / uuid.uuid4().hex, dict(
                     model=model, source=source, checkpoint_sha256=hashlib.sha256(weights.read_bytes()).hexdigest(),
                     threshold_override=threshold, window_seconds=window_seconds, stride=2, alert_hold=effective_hold,
-                    m3_profile=m3_profile, min_alert_predictions=3 if m3_profile == "guarded" else 1,
+                    m3_profile=m3_profile, min_alert_predictions=3,
+                    max_prediction_gap=2.0, alert_policy="fresh_predictions",
                     platform=platform.platform(), python=platform.python_version(), telegram=False,
                     evidence_directory=str(self.root), label_method="manual onset at server receipt"))
             self.stop_event = threading.Event()
@@ -77,7 +78,7 @@ class LiveCamera:
                 image_size=224, threshold=threshold, seq_len=16, stride=2,
                 window_seconds=window_seconds, m3_profile=m3_profile,
                 save=None, output_dir=str(self.root), device=None, metrics=None,
-                camera_backend="auto", camera_width=640, camera_height=480, camera_mjpg=True,
+                camera_backend="auto", camera_width=None, camera_height=None, camera_mjpg=False,
                 no_voice=True, voice_cooldown=10, alert_hold=effective_hold, pre_seconds=2.5,
                 no_boxes=False, headless=True, no_telegram=measure,
             )

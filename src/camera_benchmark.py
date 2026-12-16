@@ -19,40 +19,43 @@ def percentile(values, fraction):
     return values[left] + (values[min(left + 1, len(values) - 1)] - values[left]) * (position - left)
 
 
-def summarize(samples, labels, end):
+def summarize(samples, labels, end, media_clock=False, exposure_start=0):
     """Count alert rising edges, not evidence segments or positive frames.
 
     Fight trial detection requires a NEW alert after onset; pre-existing alerts do
     not count as a successful detection. No post-trial grace period is applied.
     """
     label_times = [x['t'] for x in labels]
+    def event_time(sample):
+        return sample['media_seconds'] if media_clock else sample['completed']
     intervals = []
     for i, label in enumerate(labels):
         stop = min(end, labels[i + 1]['t'] if i + 1 < len(labels) else end)
         if stop > label['t']:
             intervals.append(dict(label, end=stop))
-    durations = {name: sum(x['end'] - x['t'] for x in intervals if x['label'] == name)
+    durations = {name: sum(max(0, x['end'] - max(x['t'], exposure_start)) for x in intervals if x['label'] == name)
                  for name in ('Fight', 'NonFight')}
     rising = []
     previous = False
     for sample in samples:
         if sample['ready'] and sample['active'] and not previous:
-            rising.append(sample['completed'])
+            rising.append(event_time(sample))
         previous = bool(sample['active']) if sample['ready'] else False
     false_alerts = sum(any(x['label'] == 'NonFight' and x['t'] <= t < x['end'] for x in intervals) for t in rising)
     trials = []
     for x in intervals:
-        if x['label'] != 'Fight':
+        if x['label'] != 'Fight' or x['end'] <= exposure_start:
             continue
         detections = [t for t in rising if x['t'] <= t < x['end']]
-        prior = [s for s in samples if s['completed'] < x['t']]
+        prior = [s for s in samples if event_time(s) < x['t']]
         trials.append(dict(onset=x['t'], end=x['end'], note=x.get('note', ''),
                            detected=bool(detections), already_active=bool(prior and prior[-1]['active']),
                            latency_seconds=detections[0] - x['t'] if detections else None))
     evaluated = []
     for sample in samples:
-        i = bisect.bisect_right(label_times, sample['captured']) - 1
-        if i >= 0 and sample['ready'] and sample['completed'] <= end and labels[i]['label'] in durations:
+        captured = sample['media_seconds'] if media_clock else sample['captured']
+        i = bisect.bisect_right(label_times, captured) - 1
+        if i >= 0 and sample['ready'] and event_time(sample) <= end and labels[i]['label'] in durations:
             evaluated.append(sample)
     latencies = [(s['completed'] - s['started']) * 1000 for s in evaluated]
     delays = [x['latency_seconds'] for x in trials if x['detected']]
@@ -61,6 +64,9 @@ def summarize(samples, labels, end):
     valid_times = [s['completed'] for s in evaluated]
     # Inter-frame throughput; do not divide a single first frame by near-zero time.
     fps = (len(valid_times) - 1) / exposure if len(valid_times) > 1 and exposure > 0 else None
+    if media_clock:
+        processing_seconds = sum(latencies) / 1000
+        fps = len(evaluated) / processing_seconds if processing_seconds > 0 else None
     detected = sum(x['detected'] for x in trials)
     warnings = []
     if durations['NonFight'] < 600:
@@ -110,7 +116,7 @@ class Measurement:
                           score=telemetry['score'], threshold=telemetry['threshold'], frame_index=telemetry['frame_index'])
             if not self.samples:
                 self.config["runtime"] = {key: telemetry[key] for key in
-                    ("threshold", "device", "resolution", "source_fps", "m3_profile", "alert_hold", "min_alert_predictions") if key in telemetry}
+                    ("threshold", "device", "resolution", "source_fps", "m3_profile", "alert_hold", "min_alert_predictions", "max_prediction_gap", "alert_policy") if key in telemetry}
                 (self.root/'config.json').write_text(json.dumps(dict(self.config, created_utc=self.created_utc), ensure_ascii=False, indent=2), encoding='utf-8')
             self.samples.append(sample)
             self.writer.writerow(sample)

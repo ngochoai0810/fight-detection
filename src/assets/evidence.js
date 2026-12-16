@@ -169,7 +169,7 @@ window.__INITIAL_STATE__ = JSON.parse(document.getElementById('initialState').te
 
     const emptyEl = document.getElementById("viewportEmpty");
     const dlBtn = document.getElementById("btnDownloadClip");
-    document.getElementById("btnDeleteClip").disabled = deletingClip || !ev?.clip_exists || ev.duration == null;
+    document.getElementById("btnDeleteClip").disabled = deletingClip || !ev || ev.duration == null;
     document.getElementById("hashStatusText").textContent = "";
 
     if (!ev) {
@@ -207,8 +207,15 @@ window.__INITIAL_STATE__ = JSON.parse(document.getElementById('initialState').te
     `;
 
     if (ev.duration == null || !ev.clip_exists) {
+      video.pause();
+      video.removeAttribute("src");
+      video.removeAttribute("data-clip");
+      video.load();
       emptyEl.style.display = "flex";
-      emptyEl.innerHTML = `<div style="font-size:28px;margin-bottom:8px">⏺</div>
+      emptyEl.innerHTML = ev.duration != null
+        ? `<div style="font-weight:800;color:var(--red)">Không tìm thấy file clip</div>
+        <div style="font-size:12.5px;margin-top:4px">Bạn có thể bấm Xóa clip để bỏ cảnh báo này khỏi danh sách.</div>`
+        : `<div style="font-size:28px;margin-bottom:8px">⏺</div>
         <div style="font-weight:800;color:var(--red)">Clip bằng chứng đang được ghi…</div>
         <div style="font-size:12.5px;margin-top:4px">Video sẽ phát được ngay sau khi đợt cảnh báo kết thúc hoặc đóng phiên.</div>`;
       dlBtn.style.pointerEvents = "none";
@@ -626,7 +633,7 @@ window.__INITIAL_STATE__ = JSON.parse(document.getElementById('initialState').te
 
   document.getElementById("btnDeleteClip").addEventListener("click", async () => {
     const ev = getSelectedEvent();
-    if (deletingClip || !ev?.clip_exists || ev.duration == null) return;
+    if (deletingClip || !ev || ev.duration == null) return;
     if (!window.confirm(`Xóa clip ${ev.id.slice(0, 8)} khỏi danh sách bằng chứng?`)) return;
     deletingClip = true;
     const button = document.getElementById("btnDeleteClip");

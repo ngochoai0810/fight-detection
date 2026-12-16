@@ -16,6 +16,12 @@ class TemporalWindow:
         self.started = None
         self.bucket = None
 
+    def reset(self):
+        """Require a complete new window after interrupted capture or inference."""
+        self.frames.clear()
+        self.started = None
+        self.bucket = None
+
     def add(self, timestamp, value):
         if not math.isfinite(timestamp):
             raise ValueError("timestamp must be finite")
