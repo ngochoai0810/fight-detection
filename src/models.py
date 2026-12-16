@@ -49,9 +49,17 @@ class CNNLSTM(nn.Module):
             self.backbone.eval()  # giu nguyen thong ke BatchNorm khi dong bang
         return self
 
+    def encode_frames(self, frames):
+        """Encode each image independently; eval features can be reused across windows."""
+        with torch.set_grad_enabled(self.training and not self.freeze_backbone):
+            return self.backbone(frames)
+
+    def classify_features(self, features):
+        """Classify a complete temporal window; reset LSTM state for every window."""
+        _, (hidden, _) = self.lstm(features)
+        return self.head(hidden[-1]).squeeze(-1)
+
     def forward(self, clips):
         batch, steps = clips.shape[:2]
-        with torch.set_grad_enabled(self.training and not self.freeze_backbone):
-            features = self.backbone(clips.flatten(0, 1))
-        _, (hidden, _) = self.lstm(features.view(batch, steps, -1))
-        return self.head(hidden[-1]).squeeze(-1)
+        features = self.encode_frames(clips.flatten(0, 1))
+        return self.classify_features(features.view(batch, steps, -1))

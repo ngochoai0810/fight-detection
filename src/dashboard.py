@@ -5,6 +5,7 @@ import html
 import io
 import json
 import re
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -14,14 +15,26 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from monitoring import _file_sha256_and_size, connect, review_event, utc_now
+from monitoring import _file_sha256_and_size, connect, remove_evidence_clip, review_event, utc_now
 from live_camera import LiveCamera
+from video_benchmark import parse_intervals
 
 
 HEX_MEDIA_RE = re.compile(r"^/([a-f0-9]{32})\.(mp4|jpg)$")
 HEX_ID_RE = re.compile(r"^[a-f0-9]{32}$")
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 TEMPLATE_PATH = Path(__file__).resolve().parent / "templates/dashboard.html"
+
+
+class DashboardServer(ThreadingHTTPServer):
+    # On Windows, SO_REUSEADDR can let two dashboards bind the same port.
+    # Requests can then reach different camera owners.
+    allow_reuse_address = sys.platform != "win32"
+
+    def server_bind(self):
+        if sys.platform == "win32":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
 
 def _safe_json_loads(raw, default):
@@ -39,7 +52,7 @@ def load_dashboard_state(root):
     db.row_factory = sqlite3.Row
     try:
         session_rows = db.execute("SELECT * FROM sessions ORDER BY started DESC").fetchall()
-        event_rows = db.execute("SELECT * FROM events ORDER BY started DESC").fetchall()
+        event_rows = db.execute("SELECT * FROM events WHERE deleted_at IS NULL ORDER BY started DESC").fetchall()
         log_rows = db.execute("SELECT * FROM alert_logs ORDER BY id DESC LIMIT 300").fetchall()
     finally:
         db.close()
@@ -74,7 +87,10 @@ def load_dashboard_state(root):
         clip_name = d.get("clip") or ""
         clip_path = root / clip_name if clip_name else None
         clip_exists = bool(clip_path and clip_path.is_file())
-        actual_size = clip_path.stat().st_size if clip_exists else 0
+        try:
+            actual_size = clip_path.stat().st_size if clip_exists else 0
+        except FileNotFoundError:
+            clip_exists, actual_size = False, 0
         stored_size = d.get("file_size") or actual_size
         total_bytes += actual_size
 
@@ -267,10 +283,17 @@ def handler(root):
     job_lock = threading.Lock()
     project = Path(__file__).resolve().parent.parent
 
-    def run_detection(job_id, source, model):
+    def run_detection(job_id, source, model, annotations=None, profile="original"):
         output = root / f"{job_id}.mp4"
         log_path = root / f"{job_id}.log"
+        labels_path = root / f"{job_id}.labels.csv"
         try:
+            extra = []
+            if annotations is not None:
+                labels_path.write_text(annotations, encoding="utf-8")
+                extra = ["--measurement-labels", str(labels_path.resolve()),
+                         "--measurement-output", str((root / "benchmarks" / job_id).resolve()),
+                         "--m3-profile", profile]
             with log_path.open("w", encoding="utf-8") as log:
                 result = subprocess.run(
                     [sys.executable, "-u", str(project / "src/inference.py"),
@@ -278,13 +301,15 @@ def handler(root):
                      "--weights", str(project / f"results/{model}/best.pt"),
                      "--yolo-weights", str(project / "yolo11n.pt"),
                      "--output-dir", str(root.resolve()), "--save", str(output.resolve()),
-                     "--headless", "--no-voice"],
+                     "--headless", "--no-voice", *extra],
                     cwd=str(project), stdout=log, stderr=subprocess.STDOUT,
                     creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
                 )
             with job_lock:
                 if result.returncode == 0 and output.is_file():
                     job.update(status="completed", video=f"/{job_id}.mp4")
+                    if annotations is not None:
+                        job["measurement"] = f"/api/detection/{job_id}/measurement"
                 else:
                     job.update(status="failed", error=log_path.read_text(encoding="utf-8", errors="replace")[-3000:])
         except Exception as exc:
@@ -292,6 +317,7 @@ def handler(root):
                 job.update(status="failed", error=str(exc))
         finally:
             source.unlink(missing_ok=True)
+            labels_path.unlink(missing_ok=True)
 
     class Dashboard(SimpleHTTPRequestHandler):
         def __init__(self, *args, **kwargs):
@@ -366,7 +392,7 @@ def handler(root):
 
         def do_POST(self):
             parsed = urlparse(self.path)
-            if parsed.path in ("/api/camera/start", "/api/camera/stop"):
+            if parsed.path in ("/api/camera/start", "/api/camera/stop", "/api/camera/label"):
                 if not self._check_same_origin():
                     self.send_error(403)
                     return
@@ -377,6 +403,12 @@ def handler(root):
                     payload = json.loads(self.rfile.read(length) or b"{}")
                     if not isinstance(payload, dict):
                         raise ValueError("Yêu cầu không hợp lệ")
+                    if parsed.path.endswith("/label"):
+                        if not camera.is_active() or camera.measurement is None:
+                            raise ValueError("Hãy bật camera với chế độ đo trước")
+                        camera.measurement.label(payload.get("label"), payload.get("note", ""))
+                        self._send_json(camera.measurement.snapshot())
+                        return
                     if parsed.path.endswith("/stop"):
                         self._send_json(camera.stop())
                         return
@@ -384,7 +416,7 @@ def handler(root):
                         if job["status"] in ("uploading", "running"):
                             self._send_json({"error": "Hãy chờ phân tích video hoàn tất trước khi bật camera"}, 409)
                             return
-                        state = camera.start(payload.get("model", "m1"), payload.get("source", 0), payload.get("threshold"), payload.get("window_seconds", 5.0))
+                        state = camera.start(payload.get("model", "m1"), payload.get("source", 0), payload.get("threshold"), payload.get("window_seconds", 5.0), measure=payload.get("measure", False), m3_profile=payload.get("m3_profile", "original"), alert_hold=payload.get("alert_hold"))
                     self._send_json(state, 202)
                 except (ValueError, TypeError) as exc:
                     self._send_json({"error": str(exc)}, 400)
@@ -396,6 +428,19 @@ def handler(root):
                     self.send_error(403)
                     return
                 model = parse_qs(parsed.query).get("model", ["m3"])[0]
+                annotations = self.headers.get("X-Video-Labels")
+                profile = parse_qs(parsed.query).get("profile", ["original"])[0]
+                try:
+                    if profile not in ("original", "fast", "guarded"):
+                        raise ValueError("Cấu hình M3 không hợp lệ")
+                    if annotations is not None:
+                        if len(annotations) > 8192:
+                            raise ValueError("Nhãn nhập trên dashboard tối đa 8 KB")
+                        annotations = json.loads(annotations)
+                        parse_intervals(annotations)
+                except (ValueError, TypeError) as exc:
+                    self._send_json({"error": str(exc)}, 400)
+                    return
                 if model not in ("m1", "m2", "m3"):
                     self._send_json({"error": "Mô hình không hợp lệ"}, 400)
                     return
@@ -431,13 +476,40 @@ def handler(root):
                             remaining -= len(chunk)
                     with job_lock:
                         job.update(status="running")
-                    threading.Thread(target=run_detection, args=(job_id, source, model), daemon=True).start()
+                    threading.Thread(target=run_detection, args=(job_id, source, model, annotations, profile), daemon=True).start()
                     self._send_json({"id": job_id, "status": "running"}, 202)
                 except Exception as exc:
                     source.unlink(missing_ok=True)
                     with job_lock:
                         job.update(status="failed", error=str(exc))
                     self._send_json({"error": str(exc)}, 400)
+                return
+            if parsed.path == "/api/evidence/delete":
+                if not self.headers.get("Origin") or not self._check_same_origin():
+                    self.send_error(403)
+                    return
+                try:
+                    size = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < size <= 8192:
+                        raise ValueError
+                    payload = json.loads(self.rfile.read(size))
+                    event_id = payload.get("id", "") if isinstance(payload, dict) else ""
+                    if not isinstance(event_id, str) or not HEX_ID_RE.fullmatch(event_id):
+                        raise ValueError
+                except (ValueError, UnicodeError):
+                    self._send_json({"error": "Yêu cầu xóa clip không hợp lệ."}, 400)
+                    return
+                try:
+                    if not remove_evidence_clip(root, event_id):
+                        self._send_json({"error": "Clip đã xóa hoặc chưa ghi xong."}, 404)
+                        return
+                except FileNotFoundError:
+                    self._send_json({"error": "Không tìm thấy file clip."}, 404)
+                    return
+                except (OSError, ValueError, sqlite3.Error):
+                    self._send_json({"error": "Không thể xóa clip. Kiểm tra file và thử lại."}, 409)
+                    return
+                self._send_json(load_dashboard_state(root))
                 return
             if parsed.path not in ("/review", "/api/review"):
                 self.send_error(404)
@@ -483,11 +555,65 @@ def handler(root):
         def do_GET(self):
             parsed = urlparse(self.path)
             route = parsed.path
+            if route == "/benchmark":
+                raw = TEMPLATE_PATH.with_name("benchmark.html").read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            measurement_match = re.fullmatch(r"/api/detection/([a-f0-9]{32})/measurement/(report\.md|summary\.json|frames\.csv|labels\.json|config\.json)", route)
+            if measurement_match:
+                job_id, name = measurement_match.groups()
+                directory = root / "benchmarks" / job_id
+                if not (directory / "summary.json").is_file():
+                    self.send_error(409)
+                    return
+                path = directory / name
+                if not path.is_file():
+                    self.send_error(404)
+                    return
+                self.send_response(200)
+                raw = path.read_bytes()
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Disposition", f'attachment; filename="video-{job_id}-{name}"')
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
+            if route in ("/assets/favicon.svg", "/favicon.ico"):
+                self._serve_media(ASSETS_DIR / "favicon.svg", "image/svg+xml")
+                return
 
             if route in ("/assets/dashboard.css", "/assets/detection.js", "/assets/camera.js", "/assets/evidence.js"):
                 asset = ASSETS_DIR / route.rsplit("/", 1)[-1]
                 content_type = "text/css; charset=utf-8" if asset.suffix == ".css" else "text/javascript; charset=utf-8"
                 self._serve_media(asset, content_type)
+                return
+
+            if route == "/api/camera/measurement":
+                self._send_json(camera.measurement.snapshot() if camera.measurement else None)
+                return
+
+            if route in ("/api/camera/measurement/report.md", "/api/camera/measurement/summary.json", "/api/camera/measurement/frames.csv", "/api/camera/measurement/labels.json", "/api/camera/measurement/config.json"):
+                if camera.measurement is None or not camera.measurement.closed:
+                    self.send_error(409)
+                    return
+                name = route.rsplit("/", 1)[-1]
+                path = camera.measurement.root / name
+                if not path.is_file():
+                    self.send_error(404)
+                    return
+                raw = path.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
                 return
 
             if route == "/api/camera":
@@ -541,7 +667,7 @@ def handler(root):
             if route == "/api/state":
                 self._send_json(load_dashboard_state(root))
                 return
-
+#api doc ma tham chieu tu SQLite goi lai file_sha256_and_size tren file hien tai roi so expected_sha==actual_sha de kiem tra tinh hop le cua clip
             if route == "/api/verify":
                 qs = parse_qs(parsed.query)
                 event_id = qs.get("id", [""])[0]
@@ -558,6 +684,7 @@ def handler(root):
                     return
                 clip_name, expected_sha, expected_size = row
                 actual_size, actual_sha = _file_sha256_and_size(root / clip_name)
+               #expected_sha la hash da luu khi ghi xong clip, actual_sha la hash vua tinh lai
                 match = bool(expected_sha and actual_sha and expected_sha == actual_sha)
                 self._send_json(
                     {
@@ -607,7 +734,7 @@ if __name__ == "__main__":
     connect(root).close()
     print(f"Dashboard: http://127.0.0.1:{args.port}", flush=True)
     dashboard_handler = handler(root)
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), dashboard_handler)
+    server = DashboardServer(("127.0.0.1", args.port), dashboard_handler)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -2,9 +2,29 @@
 from datetime import datetime
 import json
 import os
+from pathlib import Path
 import threading
 import time
 from urllib.request import Request, urlopen
+
+CONFIG_PATH = Path(__file__).resolve().parent.parent / '.env.telegram'
+
+
+def read_config():
+    """Read only Telegram keys; never execute file contents or modify environment."""
+    values = {}
+    try:
+        lines = CONFIG_PATH.read_text(encoding='utf-8-sig').splitlines()
+    except FileNotFoundError:
+        return values
+    except OSError:
+        print('[!] Cannot read Telegram configuration file.')
+        return values
+    for line in lines:
+        key, separator, value = line.strip().partition('=')
+        if separator and key in ('TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID'):
+            values[key] = value.strip().strip('\"\'')
+    return values
 
 
 def send_message(token, chat_id, text):
@@ -28,8 +48,9 @@ class TelegramAlert:
 
     @classmethod
     def from_env(cls):
-        token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
-        chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+        config = read_config()
+        token = os.environ.get("TELEGRAM_BOT_TOKEN", config.get("TELEGRAM_BOT_TOKEN", "")).strip()
+        chat_id = os.environ.get("TELEGRAM_CHAT_ID", config.get("TELEGRAM_CHAT_ID", "")).strip()
         if token and chat_id:
             print("[*] Telegram alerts enabled (minimum interval: 60 seconds).")
         else:

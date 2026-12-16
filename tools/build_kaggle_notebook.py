@@ -13,7 +13,7 @@ PROJECT = Path(__file__).resolve().parents[1]
 TRAINING_SCRIPTS = (
     "prepare_data.py", "eda.py", "crop_persons.py", "fight_data.py", "models.py",
     "metrics.py", "train_utils.py", "train_cnn.py", "train_yolo_cls.py",
-    "train_cnn_lstm.py", "prediction_analysis.py", "evaluate.py",
+    "train_cnn_lstm.py", "prediction_analysis.py", "evaluate.py", "duplicate_review.py",
 )
 
 
@@ -60,7 +60,7 @@ WORK = Path(os.environ.get('FIGHT_WORK', '/kaggle/working'))
 DATA = Path(os.environ.get('FIGHT_DATA', '/tmp/fight'))
 EPOCHS = int(os.environ.get('FIGHT_EPOCHS', 30))
 IMAGE_SIZE = int(os.environ.get('FIGHT_IMAGE_SIZE', 224))
-THRESHOLD_STRATEGY = os.environ.get('FIGHT_THRESHOLD_STRATEGY', 'f2')
+THRESHOLD_STRATEGY = os.environ.get('FIGHT_THRESHOLD_STRATEGY', 'f1')
 MIN_RECALL = float(os.environ.get('FIGHT_MIN_RECALL', .9))
 EXTRA = ['--no-pretrained'] if os.environ.get('FIGHT_NO_PRETRAINED') else []
 SRC = WORK / 'src'
@@ -135,8 +135,91 @@ F2/F1/Precision với ràng buộc Recall và danh sách FP/FN cần xem lại.
 Ngưỡng luôn chọn trên validation. Không dùng điểm test để chọn chính sách.
 
 Có thể đặt `FIGHT_CHECKPOINTS` trong cell đầu nếu cần chỉ rõ thư mục kết quả;
-`FIGHT_THRESHOLD_STRATEGY` chọn f2/f1/precision_at_recall (mặc định f2).
+`FIGHT_THRESHOLD_STRATEGY` chọn f2/f1/precision_at_recall (mặc định f1).
 Tải `results.zip` ở Output sau khi hoàn tất.
+"""
+
+AUDIT_INTRO = """# Kiểm tra dữ liệu nghi trùng RWF-2000 — chưa huấn luyện
+
+Thêm Input `vulamnguyen/rwf2000`. Bật Internet để cài dependency; không cần GPU.
+Chạy toàn bộ notebook rồi tải `duplicate_review.zip` từ Output và giải nén.
+Mở `index.html`: mỗi video có 5 ảnh tại 10/30/50/70/90% và liên kết tải video gốc.
+Xem video, sau đó sửa **chỉ action và notes** trong `decisions.csv` (UTF-8).
+
+- `independent`: hai clip không liên quan, giữ cả hai.
+- `related`: cùng nguồn/sự kiện; giữ cùng nhóm khi chia tập.
+- `exclude_a` / `exclude_b` / `exclude_both`: loại clip tương ứng, đồng thời nhóm quan hệ nguồn.
+- `pending`: chưa duyệt, sẽ chặn huấn luyện.
+
+Với cặp train–test trùng, thường giữ bản test và loại bản train.
+Nếu video test có nội dung/nhãn không phù hợp, có thể chọn loại sau khi xem video;
+chế độ reviewed sẽ ghi rõ tập test đã thay đổi, không so trực tiếp với benchmark test gốc.
+Toàn bộ nhóm nguồn liên quan test gốc vẫn bị loại khỏi train/validation, kể cả khi clip test bị loại.
+Cặp khác nhãn phải xem toàn bộ video: không đoán nhãn từ tên hay hash.
+
+Upload thư mục đã giải nén (inventory.csv, pairs.csv, decisions.csv đã duyệt;
+ảnh/video là tùy chọn) thành **Kaggle Dataset riêng tư**, rồi thêm làm Input cho
+`kaggle_train.ipynb`. Giữ nguyên inventory.csv và pairs.csv.
+Không tự phê duyệt từ kết quả AI. Dò hash chỉ tìm ứng viên, không bảo đảm phát hiện hết trùng nội dung.
+"""
+
+CLEAN_INTRO = """# Huấn luyện lại sau khi duyệt dữ liệu nghi trùng
+
+1. Chạy `kaggle_audit.ipynb` trên RWF-2000; tải và duyệt gói kiểm tra.
+2. Thêm hai Input: `vulamnguyen/rwf2000` và Dataset riêng tư chứa inventory.csv,
+   pairs.csv, decisions.csv đã duyệt. Không thêm checkpoint cũ.
+3. Bật GPU và Internet. Chạy trong phiên Kaggle mới để thư mục làm việc trống.
+4. Chọn Save Version → Save & Run All; tải results.zip ở Output.
+
+Notebook dừng nếu còn pending, dataset đổi, file quyết định không khớp hoặc thư mục ảnh/crop/kết quả đã có dữ liệu.
+Không xóa dữ liệu cũ tự động. Mở phiên mới hoặc chọn FIGHT_DATA/FIGHT_WORK mới để chạy lại.
+Mặc định FIGHT_TEST_POLICY=reviewed: tôn trọng quyết định loại clip kể cả ở test,
+ghi rõ số lượng và đường dẫn test bị loại. Kết quả trên test đã duyệt không so trực tiếp với test gốc 400 clip.
+Đặt FIGHT_TEST_POLICY=official nếu muốn giữ test nguyên vẹn (sẽ dừng nếu quyết định yêu cầu loại test).
+Luôn loại dữ liệu phát triển cùng nhóm nguồn/sự kiện với test gốc để tránh rò rỉ.
+Mỗi nhóm đã xác nhận chỉ nằm ở một tập. Kết quả mới có thể thấp hơn sau khi xử lý rò rỉ.
+M1/M3 khởi tạo lại từ pretrained ImageNet; M2 từ YOLO11n-cls pretrained.
+Ngưỡng chọn trên validation. Không dùng test để chọn cấu hình.
+
+Nếu có nhiều gói duyệt, đặt `FIGHT_REVIEW` trỏ đúng thư mục chứa inventory.csv/pairs.csv,
+và `FIGHT_DECISIONS` nếu decisions.csv nằm nơi khác, trong cell đầu trước phần setup.
+Notebook được sinh từ tools/build_kaggle_notebook.py; sửa src rồi sinh lại.
+"""
+
+REVIEW_SETUP = """
+review_override = os.environ.get('FIGHT_REVIEW')
+if review_override:
+    REVIEW = Path(review_override)
+else:
+    review_candidates = [p.parent for p in Path('/kaggle/input').rglob('inventory.csv')
+                         if (p.parent / 'pairs.csv').is_file() and (p.parent / 'decisions.csv').is_file()]
+    if len(review_candidates) != 1:
+        raise ValueError('Can dung mot goi duyet; them Input hoac dat FIGHT_REVIEW ro rang.')
+    REVIEW = review_candidates[0]
+DECISIONS = Path(os.environ.get('FIGHT_DECISIONS', str(REVIEW / 'decisions.csv')))
+TEST_POLICY = os.environ.get('FIGHT_TEST_POLICY', 'reviewed')
+if TEST_POLICY not in ('official', 'reviewed'):
+    raise ValueError('FIGHT_TEST_POLICY must be official or reviewed')
+for directory in [DATA / 'frames', DATA / 'crops', WORK / 'results', WORK / 'clean_data']:
+    if directory.exists() and any(directory.iterdir()):
+        raise ValueError(f'Thu muc da co du lieu: {directory}. Hay dung phien/duong dan moi.')
+print('Review package:', REVIEW)
+"""
+
+CLEAN_PREPARE = """run('duplicate_review.py', 'prepare', '--root', ROOT, '--review', REVIEW,
+    '--decisions', DECISIONS, '--frames', DATA / 'frames', '--out', WORK / 'clean_data', '--test-policy', TEST_POLICY)
+Path('splits').mkdir(exist_ok=True)
+shutil.copy2('clean_data/splits.csv', 'splits/splits.csv')
+Path('results').mkdir(exist_ok=True)
+shutil.copytree('clean_data', 'results/data_review')
+import pandas as pd
+sys.path.insert(0, str(SRC))
+from duplicate_review import assert_frame_manifest
+clean_splits = pd.read_csv('splits/splits.csv')
+assert_frame_manifest(DATA / 'frames', clean_splits)
+data_provenance = json.loads(Path('clean_data/data_provenance.json').read_text())
+print(data_provenance['evaluation_note'])
+print('Test clips:', data_provenance['test_count'], '; excluded test:', len(data_provenance['excluded_test']))
 """
 
 CHECKPOINT_SETUP = """
@@ -162,18 +245,58 @@ print('Checkpoint source:', CHECKPOINTS)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--evaluate-only", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--evaluate-only", action="store_true")
+    modes.add_argument("--audit-only", action="store_true")
     args = parser.parse_args()
     setup = SETUP.replace("__TRAIN_REQUIREMENTS__", repr(training_requirements()))
-    cells = [new_markdown_cell(EVALUATE_INTRO if args.evaluate_only else INTRO), new_code_cell(setup + (CHECKPOINT_SETUP if args.evaluate_only else ""))]
+    intro = EVALUATE_INTRO if args.evaluate_only else AUDIT_INTRO if args.audit_only else CLEAN_INTRO
+    extra_setup = CHECKPOINT_SETUP if args.evaluate_only else '' if args.audit_only else REVIEW_SETUP
+    cells = [new_markdown_cell(intro), new_code_cell(setup + extra_setup)]
     for name in TRAINING_SCRIPTS:
         path = PROJECT / "src" / name
         source = path.read_text(encoding="utf-8")
         cells.append(new_code_cell(f"(SRC / {path.name!r}).write_text({source!r}, encoding='utf-8');"))
-    steps = STEPS
+    steps = [(STEPS[0][0], CLEAN_PREPARE), *STEPS[1:]]
+    # Crop output must be fresh, and every generated image must match the reviewed split.
+    crop_code = STEPS[4][1]
+    crop_call, train_call = crop_code.split("run('train_cnn_lstm.py'", 1)
+    checked_crop = ("if (DATA / 'crops').exists() and any((DATA / 'crops').iterdir()):\n"
+                    "    raise ValueError('Crop output must be empty; use a fresh session/path')\n"
+                    + crop_call + "assert_frame_manifest(DATA / 'crops', clean_splits)\n"
+                    + "run('train_cnn_lstm.py'" + train_call)
+    steps[4] = (STEPS[4][0], checked_crop)
+    if args.audit_only:
+        steps = [
+            ('## 1. Kiểm tra hash và tạo bằng chứng để duyệt',
+             "run('duplicate_review.py', 'audit', '--root', ROOT, '--out', WORK / 'duplicate_review')\n"),
+            ('## 2. Tải gói duyệt dữ liệu',
+             "shutil.make_archive('duplicate_review', 'zip', 'duplicate_review')\n"
+             "print('Tai duplicate_review.zip o Output; giai nen, mo index.html va sua decisions.csv.')\n"),
+        ]
     if args.evaluate_only:
         steps = [
-            ("## 1. Trích frame theo split gốc", "run('prepare_data.py', '--root', ROOT, '--frames', DATA / 'frames', '--reuse-splits', CHECKPOINTS / 'splits.csv')\n"),
+            ("## 1. Trích frame theo split gốc", """review = CHECKPOINTS / 'data_review'
+if review.is_dir():
+    provenance = json.loads((review / 'data_provenance.json').read_text())
+    run('duplicate_review.py', 'prepare', '--root', ROOT, '--review', review,
+        '--decisions', review / 'decisions.csv', '--frames', DATA / 'frames',
+        '--out', WORK / 'clean_data', '--seed', provenance['seed'], '--num-frames', provenance['num_frames'],
+        '--test-policy', provenance.get('test_policy', 'official'), '--saved-splits', CHECKPOINTS / 'splits.csv')
+    import pandas as pd
+    original = pd.read_csv(CHECKPOINTS / 'splits.csv').sort_values('relpath').reset_index(drop=True)
+    rebuilt = pd.read_csv('clean_data/splits.csv').sort_values('relpath').reset_index(drop=True)
+    metadata_fields = ['readable', 'fps', 'n_frames', 'width', 'height', 'duration_s']
+    original_identity = original.drop(columns=metadata_fields, errors='ignore')
+    rebuilt_identity = rebuilt.drop(columns=metadata_fields, errors='ignore')
+    pd.testing.assert_frame_equal(original_identity, rebuilt_identity)
+    Path('splits').mkdir(exist_ok=True)
+    # Preserve exact bytes/hash for checkpoints created before metadata was added.
+    shutil.copy2(CHECKPOINTS / 'splits.csv', 'splits/splits.csv')
+    shutil.copytree(review, WORK / 'results' / 'data_review')
+else:
+    run('prepare_data.py', '--root', ROOT, '--frames', DATA / 'frames', '--reuse-splits', CHECKPOINTS / 'splits.csv')
+"""),
             ("## 2. Crop người cho M3", "run('crop_persons.py', '--frames', DATA / 'frames', '--out', DATA / 'crops', '--size', IMAGE_SIZE)\n"),
             (STEPS[-2][0].replace("## 6.", "## 3."), STEPS[-2][1]),
             (STEPS[-1][0].replace("## 7.", "## 4."), STEPS[-1][1]),
@@ -185,7 +308,7 @@ def main():
     )
     for cell in notebook.cells:
         cell["id"] = sha256(f"{cell.cell_type}\n{cell.source}".encode("utf-8")).hexdigest()[:12]
-    filename = "kaggle_evaluate.ipynb" if args.evaluate_only else "kaggle_train.ipynb"
+    filename = "kaggle_evaluate.ipynb" if args.evaluate_only else "kaggle_audit.ipynb" if args.audit_only else "kaggle_train.ipynb"
     with (PROJECT / "notebooks" / filename).open("w", encoding="utf-8", newline="\n") as stream:
         nbformat.write(notebook, stream)
 

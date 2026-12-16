@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sentinel · Đo kiểm thử</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+  <link rel="stylesheet" href="/assets/dashboard.css">
+  <style>
+    .benchmark textarea{background:var(--bg-input);border:1px solid var(--border);border-radius:2px;padding:12px;margin:8px 0 16px;width:100%;display:block;resize:vertical}
+    .benchmark #detectPreview{margin-top:24px;width:100%;max-height:420px;background:var(--bg-panel);border:1px solid var(--border-light)}
+    .benchmark #detectResult,.benchmark #detectMeasurementResult{grid-column:1/-1;width:100%}
+    .benchmark #detectResult{max-height:520px}
+    .benchmark #detectMeasurementResult{padding:22px;background:var(--bg-panel);border:1px solid var(--border-light);overflow-wrap:anywhere}
+    .benchmark #detectMeasurementFields p{color:var(--text-muted);font-size:14px}
+    .benchmark #detectMeasurementFields select{width:100%;margin:8px 0 16px}
+    .benchmark .welcome{align-items:center}
+    .benchmark .welcome h2{margin-bottom:12px}
+    @media(max-width:760px){.benchmark .welcome{align-items:start;flex-direction:column;gap:16px}}
+  </style>
+</head>
+<body>
+<a class="skip-link" href="#main">Đến nội dung chính</a>
+<aside class="chapter-nav" aria-label="Mục lục đo kiểm">
+  <a class="chapter-brand" href="/">Sentinel<span>.</span></a>
+  <p class="chapter-caption">TRẠM QUAN SÁT AI<br>ĐO KIỂM &amp; ĐÁNH GIÁ</p>
+  <div class="chapter-label">Mục lục</div>
+  <nav class="chapter-links" aria-label="Các phần đo kiểm">
+    <a class="chapter-link" href="#video"><span>01</span> Video có sẵn</a>
+    <a class="chapter-link" href="#camera"><span>02</span> Camera</a>
+    <a class="chapter-link" href="/"><span>←</span> Dashboard</a>
+  </nav>
+  <div class="chapter-footer">ĐÁNH GIÁ CÓ CƠ SỞ.<br>XÁC NHẬN BẰNG CON NGƯỜI.</div>
+</aside>
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-shield" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M16 3 27 7v8c0 7-6 11-11 14C11 26 5 22 5 15V7l11-4Z" fill="white" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/><path d="m11 15 4 4 7-8" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div><h1>Sentinel<span style="color:var(--cyan)">.</span></h1><div class="brand-sub">Trạm quan sát AI · ĐO KIỂM THỬ</div></div>
+  </div>
+  <nav class="top-actions" aria-label="Chọn cách đo">
+    <a class="btn btn-sm" href="#video">Video có sẵn</a>
+    <a class="btn btn-sm" href="#camera">Camera</a>
+    <a class="btn btn-sm" href="/">← Dashboard</a>
+  </nav>
+</header>
+<main class="container benchmark" id="main">
+  <div class="welcome">
+    <div><div class="eyebrow">ĐO KIỂM &amp; ĐÁNH GIÁ</div><h2>Đo kiểm thử</h2><p>Đánh giá mô hình từ video có sẵn hoặc camera trực tiếp, với nhãn do bạn xác nhận.</p></div>
+    <span class="badge">Telegram tắt trong phiên đo</span>
+  </div>
+  <section class="mission-panel" id="video" aria-labelledby="videoTitle">
+  <div>
+  <span class="section-index">01 / VIDEO CÓ SẴN</span>
+  <div class="mission-heading"><h2 id="videoTitle">Video có sẵn</h2></div>
+  <p class="mission-intro">Tải video camera đã ghi, gán nhãn theo thời gian trong video, rồi đo báo giả, bỏ sót, độ trễ và tốc độ xử lý.</p>
+  <ol class="mission-steps" aria-label="Các bước đo">
+    <li id="stepUpload" class="current" aria-current="step"><b>1</b> Video và nhãn</li>
+    <li id="stepAnalyze"><b>2</b> Đo kiểm</li><li id="stepReview"><b>3</b> Báo cáo</li>
+  </ol>
+  <video id="detectPreview" controls playsinline hidden aria-label="Xem video gốc để gán nhãn"></video>
+  </div>
+  <form id="detectForm" class="detection-form">
+    <input id="detectMeasure" type="checkbox" checked hidden aria-hidden="true">
+    <label class="upload-zone" id="uploadZone">
+      <span class="upload-icon" aria-hidden="true">＋</span>
+      <span class="upload-copy"><strong id="uploadFileName">Chọn hoặc kéo video vào đây</strong><small>MP4, AVI, MOV, MKV, WebM · Tối đa 1 GB</small></span>
+      <input id="detectFile" aria-label="Chọn video để đo" type="file" accept="video/*,.avi,.mkv" required>
+    </label>
+    <label class="field-label" for="detectModel">MÔ HÌNH
+      <select id="detectModel"><option value="m1">M1 · CNN</option><option value="m2">M2 · YOLO classification</option><option value="m3" selected>M3 · CNN + LSTM</option></select>
+    </label>
+    <div id="detectMeasurementFields" style="grid-column:1/-1">
+      <p>Xem video gốc và nhập nhãn thực tế trước khi chạy. Mỗi dòng: giây bắt đầu,giây kết thúc,nhãn. Nhãn: Fight, NonFight hoặc Unknown. Khoảng trống và thời gian khởi động không được tính.</p>
+      <label for="detectLabels">Các đoạn có nhãn (giây, tối đa 8 KB)</label>
+      <textarea id="detectLabels" rows="5" required spellcheck="false" placeholder="0,20,NonFight&#10;20,30,Fight&#10;30,60,NonFight"></textarea>
+      <label for="detectProfile">Cấu hình M3</label>
+      <select id="detectProfile"><option value="original">Gốc</option><option value="fast">Tăng tốc</option><option value="guarded">Tăng tốc + xác nhận chặt</option></select>
+      <p>Ngưỡng tự động từ checkpoint. Xác nhận chặt dùng ngưỡng tối thiểu 0,50, giữ 2 giây và ít nhất 3 dự đoán mới; có thể tăng bỏ sót. Cấu hình này chỉ áp dụng cho M3.</p>
+      <p>Độ trễ tính theo thời gian video; FPS là tốc độ xử lý trên máy. Kết quả chưa đại diện cho phép đo camera trực tiếp.</p>
+    </div>
+    <button class="btn" id="detectButton" type="submit">Bắt đầu đo <span aria-hidden="true">+</span></button>
+    <p id="detectStatus" class="detection-feedback" role="status" aria-live="polite">Chọn video và nhập nhãn để bắt đầu đo.</p>
+  </form>
+  <video id="detectResult" aria-label="Video kết quả đo" class="detection-result" controls playsinline></video>
+  <div id="detectMeasurementResult" hidden aria-live="polite"></div>
+  </section>
+  <section class="panel camera-panel" id="camera" aria-labelledby="cameraTitle">
+    <div class="panel-header">
+      <div class="panel-title" id="cameraTitle"><span class="mono" style="color:var(--text-dim);font-size:12px">02 /</span> Camera · Đo có gán nhãn</div>
+      <span class="badge" id="cameraBadge">Đã tắt</span>
+    </div>
+    <div class="camera-layout">
+      <div class="camera-screen">
+        <img id="cameraStream" alt="Camera trực tiếp với khung và kết quả phát hiện AI" hidden>
+        <div class="camera-placeholder" id="cameraPlaceholder"><span class="empty-play" aria-hidden="true">◉</span><strong>Góc nhìn trực tiếp của bạn</strong><span>Bật camera để AI cùng quan sát.</span></div>
+      </div>
+      <div class="camera-controls">
+        <p>Dùng webcam hoặc camera USB gắn với máy chạy dashboard. Cảnh báo và clip bằng chứng được lưu tự động.</p>
+        <form id="cameraForm">
+          <label class="field-label" for="cameraSource">CAMERA
+            <select id="cameraSource"><option value="0">Camera 0 · Mặc định</option><option value="1">Camera 1 · USB</option><option value="2">Camera 2</option><option value="3">Camera 3</option></select>
+          </label>
+          <label class="field-label" for="cameraModel">MÔ HÌNH PHÂN TÍCH
+            <select id="cameraModel"><option value="m1">M1 · CNN</option><option value="m2">M2 · YOLO classification</option><option value="m3">M3 · CNN + LSTM</option></select>
+          </label>
+          <label class="field-label" for="cameraThreshold">NGƯỠNG FIGHT (0–1, TÙY CHỌN)
+            <input id="cameraThreshold" type="number" min="0" max="1" step="0.01" placeholder="Tự động theo model">
+          </label>
+          <label class="field-label" for="cameraWindow">CỬA SỔ M3 (GIÂY)
+            <input id="cameraWindow" type="number" min="0.5" max="30" step="0.5" value="5" required>
+          </label>
+          <label class="field-label" for="cameraM3Profile">CẤU HÌNH M3
+            <select id="cameraM3Profile"><option value="original">Gốc · dùng để đối chứng</option><option value="fast">Tăng tốc · tái sử dụng đặc trưng CNN</option><option value="guarded" selected>Tăng tốc + xác nhận chặt</option></select>
+          </label>
+          <label class="field-label" for="cameraAlertHold">XÁC NHẬN LIÊN TỤC (GIÂY, TÙY CHỌN)
+            <input id="cameraAlertHold" type="number" min="0" max="60" step="0.5" placeholder="Gốc/tăng tốc: 1; xác nhận chặt: 2">
+          </label>
+          <input id="cameraMeasure" type="checkbox" checked hidden aria-hidden="true">
+          <p>Phiên đo có gán nhãn · Telegram tắt.</p>
+          <div class="camera-actions"><button class="btn btn-true" id="cameraStart" type="submit">◉ Bật camera</button><button class="btn btn-false" id="cameraStop" type="button" disabled>■ Tắt camera</button></div>
+        </form>
+        <p id="cameraStatus" class="detection-feedback" role="status" aria-live="polite">Sẵn sàng. M1 phù hợp để thử tốc độ trên CPU.</p>
+        <div class="camera-metrics" aria-label="Chỉ số nhận diện trực tiếp"><span>Điểm Fight <b id="cameraScore">—</b></span><span>Tốc độ <b id="cameraFps">—</b></span></div>
+        <div id="cameraMeasurementPanel" hidden>
+          <h3>Đo Fight / NonFight</h3>
+          <p>Chỉ mô phỏng an toàn. Bấm nhãn đúng lúc hành vi bắt đầu, dựa trên tình huống thật. Nhãn Unknown loại khoảng thời gian khỏi đo.</p>
+          <input id="cameraTrialNote" placeholder="Ghi chú tình huống" maxlength="500">
+          <div class="camera-actions"><button type="button" class="btn btn-true" data-camera-label="NonFight">NonFight</button><button type="button" class="btn btn-false" data-camera-label="Fight">Bắt đầu Fight</button><button type="button" class="btn" data-camera-label="Unknown">Tạm loại khỏi đo</button></div>
+          <p id="cameraLabelStatus" role="status">Chưa gán nhãn</p>
+          <pre id="cameraMeasurementStats" style="white-space:pre-wrap"></pre>
+          <p id="cameraMeasurementDownloads" hidden><a href="/api/camera/measurement/report.md" download>Báo cáo</a> · <a href="/api/camera/measurement/summary.json" download>JSON</a> · <a href="/api/camera/measurement/frames.csv" download>CSV frame</a> · <a href="/api/camera/measurement/labels.json" download>Nhãn</a> · <a href="/api/camera/measurement/config.json" download>Cấu hình</a></p>
+          <small>Đo thăm dò: ít nhất 10 phút NonFight, 5 lần Fight khoảng 10–15 giây. Xen kẽ NonFight, chờ cảnh báo tắt trước thử nghiệm mới. Độ trễ tính từ lúc máy chủ nhận nhãn đến cảnh báo xác nhận, chưa gồm Telegram/hiển thị trình duyệt. Tắt camera để xuất kết quả.</small>
+        </div>
+        <small>M3 mặc định lấy 16 frame trải đều trong khoảng 5 giây như lúc huấn luyện. Camera tiếp tục chạy khi tải lại trang; nhấn Tắt camera trước khi phân tích file video.</small>
+      </div>
+    </div>
+  </section>
+  <footer class="page-footer"><span>SENTINEL / ĐO KIỂM &amp; ĐÁNH GIÁ</span><span>AI hỗ trợ phát hiện · Con người xác minh</span></footer>
+  <script src="/assets/camera.js?v=separate-measurement-1" defer></script>
+</main><script src="/assets/detection.js?v=video-benchmark-1" defer></script></body>
+</html>

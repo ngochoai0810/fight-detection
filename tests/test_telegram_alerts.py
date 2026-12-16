@@ -24,7 +24,8 @@ def test_alert_edges_cooldown_and_redaction(monkeypatch):
     assert "password" not in sent[0][2]
 
 
-def test_disabled_without_credentials(monkeypatch):
+def test_disabled_without_credentials(monkeypatch, tmp_path):
+    monkeypatch.setattr(telegram_alerts, 'CONFIG_PATH', tmp_path / '.env.telegram')
     monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
     monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
     alert = telegram_alerts.TelegramAlert.from_env()
@@ -50,3 +51,15 @@ def test_config_status_does_not_expose_credentials(monkeypatch, capsys):
     assert "enabled" in output
     assert "SECRET" not in output
     assert "PRIVATE_ID" not in output
+
+
+def test_local_config_and_environment_priority(monkeypatch, tmp_path):
+    path = tmp_path / '.env.telegram'
+    path.write_text('TELEGRAM_BOT_TOKEN=file-secret\nTELEGRAM_CHAT_ID=123\n', encoding='utf-8')
+    monkeypatch.setattr(telegram_alerts, 'CONFIG_PATH', path)
+    monkeypatch.delenv('TELEGRAM_BOT_TOKEN', raising=False)
+    monkeypatch.delenv('TELEGRAM_CHAT_ID', raising=False)
+    alert = telegram_alerts.TelegramAlert.from_env()
+    assert (alert.token, alert.chat_id) == ('file-secret', '123')
+    monkeypatch.setenv('TELEGRAM_BOT_TOKEN', 'environment-secret')
+    assert telegram_alerts.TelegramAlert.from_env().token == 'environment-secret'

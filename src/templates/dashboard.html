@@ -3,12 +3,31 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sentinel · AI</title>
-<link rel="stylesheet" href="/assets/fonts/fonts.css">
-<link rel="stylesheet" href="/assets/dashboard.css">
+<meta name="theme-color" content="#101213">
+<title>Sentinel · Trạm quan sát</title>
+<link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+<link rel="stylesheet" href="/assets/dashboard.css?v=editorial-2-vietnamese">
 </head>
 <body>
+<a class="skip-link" href="#main">Đến nội dung chính</a>
 <div class="sr-summary" id="ssrSummary">__SSR_SUMMARY__</div>
+<aside class="chapter-nav" aria-label="Mục lục dashboard">
+  <a class="chapter-brand" href="#overview">Sentinel<span>.</span></a>
+  <p class="chapter-caption">TRẠM QUAN SÁT AI<br>HỒ SƠ &amp; BẰNG CHỨNG</p>
+  <div class="chapter-label">Mục lục</div>
+  <nav class="chapter-links" aria-label="Các phần quan sát">
+    <a class="chapter-link active" href="#overview" aria-current="location"><span>01</span> Tổng quan</a>
+    <a class="chapter-link" href="#analysis"><span>02</span> Phân tích video</a>
+    <a class="chapter-link" href="#camera"><span>03</span> Camera trực tiếp</a>
+    <a class="chapter-link" href="#evidence"><span>04</span> Bằng chứng</a>
+    <a class="chapter-link" href="#activity"><span>05</span> Nhật ký</a>
+  </nav>
+  <div class="chapter-footer">
+    <div class="chapter-progress"><span>VỊ TRÍ TRANG</span><span id="chapterPercent">0%</span></div>
+    <div class="chapter-track" aria-hidden="true"><span id="chapterProgress"></span></div>
+    QUAN SÁT CÓ CƠ SỞ.<br>XÁC NHẬN BẰNG CON NGƯỜI.
+  </div>
+</aside>
 
 <header class="topbar">
   <div class="brand">
@@ -23,89 +42,16 @@
       <span class="live-dot"></span>
       <span id="liveText">Đồng bộ · 3 giây</span>
     </button>
-    <button class="btn btn-sm" id="btnRefresh">↻ Làm mới</button>
-    <a class="btn btn-sm" href="/api/export.csv" download="fight_alerts_log.csv">⬇ Xuất CSV</a>
-    <a class="btn btn-sm" href="/api/export.json" download="fight_alerts_report.json">⬇ Xuất JSON</a>
+    <button class="btn btn-sm" id="btnRefresh">Làm mới</button>
+    <a class="btn btn-sm" href="/benchmark">Đo kiểm</a>
+    <a class="btn btn-sm" href="/api/export.csv" download="fight_alerts_log.csv">Xuất CSV</a>
+    <a class="btn btn-sm" href="/api/export.json" download="fight_alerts_report.json">Xuất JSON</a>
   </div>
 </header>
 
-<main class="container">
-  <section class="welcome" aria-labelledby="welcomeTitle">
-    <div>
-      <div class="eyebrow">Phát hiện xung đột</div>
-      <h2 id="welcomeTitle">Quan sát thông minh.<br>An tâm mỗi ngày.</h2>
-      <p>Để AI tìm khoảnh khắc cần chú ý. Bạn là người đưa ra quyết định.</p>
-    </div>
-    <div class="welcome-sticker" aria-hidden="true">
-      <svg viewBox="0 0 40 40" fill="none"><path d="m20 3 5 11 12 2-9 9 2 12-10-6-10 6 2-12-9-9 12-2 5-11Z" fill="white" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/><path d="m15 20 4 4 7-8" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      <span>Cộng sự nhỏ.<br>An tâm lớn!</span>
-    </div>
-  </section>
-  <section class="mission-panel" aria-labelledby="missionTitle">
-    <div>
-      <div class="mission-heading"><span class="mission-icon" aria-hidden="true">↥</span><h2 id="missionTitle">Bắt đầu một lượt quan sát</h2></div>
-      <p class="mission-intro">Thêm video của bạn, chọn cộng sự AI và cùng kiểm tra những khoảnh khắc đáng chú ý.</p>
-      <ol class="mission-steps" aria-label="Các bước phân tích">
-        <li id="stepUpload" class="current" aria-current="step"><b>1</b> Thêm video</li>
-        <li id="stepAnalyze"><b>2</b> AI phân tích</li>
-        <li id="stepReview"><b>3</b> Xem kết quả</li>
-      </ol>
-    </div>
-    <form id="detectForm" class="detection-form">
-      <label class="upload-zone" id="uploadZone">
-        <span class="upload-icon" aria-hidden="true">＋</span>
-        <span class="upload-copy"><strong id="uploadFileName">Chọn hoặc kéo video vào đây</strong><small>MP4, AVI, MOV, MKV, WebM · Tối đa 1 GB</small></span>
-        <input id="detectFile" aria-label="Chọn video để phân tích" type="file" accept="video/*,.avi,.mkv" required>
-      </label>
-      <label class="field-label" for="detectModel">CỘNG SỰ AI
-        <select id="detectModel"><option value="m1">M1 · CNN</option><option value="m2">M2 · YOLO classification</option><option value="m3" selected>M3 · CNN + LSTM</option></select>
-      </label>
-      <button class="btn" id="detectButton" type="submit">Phân tích video <span aria-hidden="true">→</span></button>
-      <p id="detectStatus" class="detection-feedback" role="status" aria-live="polite">Sẵn sàng khi bạn muốn. Chọn một video để bắt đầu nhé!</p>
-    </form>
-    <video id="detectResult" aria-label="Video kết quả phân tích" class="detection-result" controls playsinline></video>
-  </section>
-  <script src="/assets/detection.js" defer></script>
-  <section class="panel camera-panel" aria-labelledby="cameraTitle">
-    <div class="panel-header">
-      <div class="panel-title" id="cameraTitle">◉ Camera trực tiếp</div>
-      <span class="badge" id="cameraBadge">Đã tắt</span>
-    </div>
-    <div class="camera-layout">
-      <div class="camera-screen">
-        <img id="cameraStream" alt="Camera trực tiếp với khung và kết quả phát hiện AI" hidden>
-        <div class="camera-placeholder" id="cameraPlaceholder"><span class="empty-play" aria-hidden="true">◉</span><strong>Góc nhìn trực tiếp của bạn</strong><span>Bật camera để AI cùng quan sát.</span></div>
-      </div>
-      <div class="camera-controls">
-        <p>Dùng webcam hoặc camera USB gắn với máy chạy dashboard. Cảnh báo và clip bằng chứng được lưu tự động.</p>
-        <form id="cameraForm">
-          <label class="field-label" for="cameraSource">CAMERA
-            <select id="cameraSource"><option value="0">Camera 0 · Mặc định</option><option value="1">Camera 1 · USB</option><option value="2">Camera 2</option><option value="3">Camera 3</option></select>
-          </label>
-          <label class="field-label" for="cameraModel">CỘNG SỰ AI
-            <select id="cameraModel"><option value="m1">M1 · CNN</option><option value="m2">M2 · YOLO classification</option><option value="m3">M3 · CNN + LSTM</option></select>
-          </label>
-          <label class="field-label" for="cameraThreshold">NGƯỠNG FIGHT (0–1, TÙY CHỌN)
-            <input id="cameraThreshold" type="number" min="0" max="1" step="0.01" placeholder="Tự động theo model">
-          </label>
-          <label class="field-label" for="cameraWindow">CỬA SỔ M3 (GIÂY)
-            <input id="cameraWindow" type="number" min="0.5" max="30" step="0.5" value="5" required>
-          </label>
-          <div class="camera-actions"><button class="btn btn-true" id="cameraStart" type="submit">◉ Bật camera</button><button class="btn btn-false" id="cameraStop" type="button" disabled>■ Tắt camera</button></div>
-        </form>
-        <p id="cameraStatus" class="detection-feedback" role="status" aria-live="polite">Sẵn sàng. M1 phù hợp để thử tốc độ trên CPU.</p>
-        <div class="camera-metrics" aria-label="Chỉ số nhận diện trực tiếp"><span>Điểm Fight <b id="cameraScore">—</b></span><span>Tốc độ <b id="cameraFps">—</b></span></div>
-        <small>M3 mặc định lấy 16 frame trải đều trong khoảng 5 giây như lúc huấn luyện. Camera tiếp tục chạy khi tải lại trang; nhấn Tắt camera trước khi phân tích file video.</small>
-      </div>
-    </div>
-  </section>
-  <script src="/assets/camera.js" defer></script>
-  <div class="rec-banner" id="recBanner">
-    <div><span class="pulse-rec"></span><span id="recBannerText">Đang lưu clip cảnh báo…</span></div>
-    <span class="mono" style="font-size:12px">Clip sẽ tự động khóa mã băm SHA-256 ngay khi kết thúc đợt cảnh báo</span>
-  </div>
-
-  <div class="section-heading"><h2>Toàn cảnh quan sát <span aria-hidden="true">✦</span></h2><span>Số liệu tổng hợp từ các phiên đã lưu</span></div>
+<main class="container" id="main">
+  <section id="overview" data-chapter aria-labelledby="overviewTitle">
+  <div class="section-heading"><h2 id="overviewTitle">Tổng quan</h2><span>Số liệu tổng hợp từ các phiên đã lưu</span></div>
   <section class="kpi-grid" aria-label="Thống kê giám sát">
     <div class="kpi-card kpi-red">
       <span class="kpi-icon" aria-hidden="true">⚑</span>
@@ -127,18 +73,91 @@
     </div>
     <div class="kpi-card">
       <span class="kpi-icon" aria-hidden="true">ϟ</span>
-      <div class="kpi-label">Tốc độ cộng sự AI</div>
+      <div class="kpi-label">Tốc độ suy luận AI</div>
       <div class="kpi-value" id="kpiPerf">-- FPS</div>
       <div class="kpi-sub" id="kpiPerfSub">Chưa có phiên giám sát</div>
     </div>
   </section>
+  </section>
 
-  <section class="workspace">
+  <section class="mission-panel" id="analysis" data-chapter aria-labelledby="missionTitle">
+    <div>
+      <span class="section-index">02 / PHÂN TÍCH VIDEO</span>
+      <div class="mission-heading"><h2 id="missionTitle">Bắt đầu từ một quan sát.</h2></div>
+      <p class="mission-intro">Tải video, chọn mô hình và phân tích những thời điểm cần xem xét. Kết quả được liên kết với hồ sơ bằng chứng bên dưới.</p>
+      <ol class="mission-steps" aria-label="Các bước phân tích">
+        <li id="stepUpload" class="current" aria-current="step"><b>1</b> Thêm video</li>
+        <li id="stepAnalyze"><b>2</b> AI phân tích</li>
+        <li id="stepReview"><b>3</b> Xem kết quả</li>
+      </ol>
+    </div>
+    <form id="detectForm" class="detection-form">
+      <label class="upload-zone" id="uploadZone">
+        <span class="upload-icon" aria-hidden="true">＋</span>
+        <span class="upload-copy"><strong id="uploadFileName">Chọn hoặc kéo video vào đây</strong><small>MP4, AVI, MOV, MKV, WebM · Tối đa 1 GB</small></span>
+        <input id="detectFile" aria-label="Chọn video để phân tích" type="file" accept="video/*,.avi,.mkv" required>
+      </label>
+      <label class="field-label" for="detectModel">MÔ HÌNH PHÂN TÍCH
+        <select id="detectModel"><option value="m1">M1 · CNN</option><option value="m2">M2 · YOLO classification</option><option value="m3" selected>M3 · CNN + LSTM</option></select>
+      </label>
+      <button class="btn" id="detectButton" type="submit">Phân tích video <span aria-hidden="true">+</span></button>
+      <p id="detectStatus" class="detection-feedback" role="status" aria-live="polite">Chọn một video để bắt đầu phân tích.</p>
+    </form>
+    <video id="detectResult" aria-label="Video kết quả phân tích" class="detection-result" controls playsinline></video>
+  </section>
+  <script src="/assets/detection.js?v=video-benchmark-1" defer></script>
+  <section class="panel camera-panel" id="camera" data-chapter aria-labelledby="cameraTitle">
+    <div class="panel-header">
+      <div class="panel-title" id="cameraTitle"><span class="mono" style="color:var(--text-dim);font-size:12px">03 /</span> Camera trực tiếp</div>
+      <span class="badge" id="cameraBadge">Đã tắt</span>
+    </div>
+    <div class="camera-layout">
+      <div class="camera-screen">
+        <img id="cameraStream" alt="Camera trực tiếp với khung và kết quả phát hiện AI" hidden>
+        <div class="camera-placeholder" id="cameraPlaceholder"><span class="empty-play" aria-hidden="true">◉</span><strong>Góc nhìn trực tiếp của bạn</strong><span>Bật camera để AI cùng quan sát.</span></div>
+      </div>
+      <div class="camera-controls">
+        <p>Dùng webcam hoặc camera USB gắn với máy chạy dashboard. Cảnh báo và clip bằng chứng được lưu tự động.</p>
+        <form id="cameraForm">
+          <label class="field-label" for="cameraSource">CAMERA
+            <select id="cameraSource"><option value="0">Camera 0 · Mặc định</option><option value="1">Camera 1 · USB</option><option value="2">Camera 2</option><option value="3">Camera 3</option></select>
+          </label>
+          <label class="field-label" for="cameraModel">MÔ HÌNH PHÂN TÍCH
+            <select id="cameraModel"><option value="m1">M1 · CNN</option><option value="m2">M2 · YOLO classification</option><option value="m3">M3 · CNN + LSTM</option></select>
+          </label>
+          <label class="field-label" for="cameraThreshold">NGƯỠNG FIGHT (0–1, TÙY CHỌN)
+            <input id="cameraThreshold" type="number" min="0" max="1" step="0.01" placeholder="Tự động theo model">
+          </label>
+          <label class="field-label" for="cameraWindow">CỬA SỔ M3 (GIÂY)
+            <input id="cameraWindow" type="number" min="0.5" max="30" step="0.5" value="5" required>
+          </label>
+          <label class="field-label" for="cameraM3Profile">CẤU HÌNH M3
+            <select id="cameraM3Profile"><option value="original">Gốc · dùng để đối chứng</option><option value="fast">Tăng tốc · tái sử dụng đặc trưng CNN</option><option value="guarded" selected>Tăng tốc + xác nhận chặt</option></select>
+          </label>
+          <label class="field-label" for="cameraAlertHold">XÁC NHẬN LIÊN TỤC (GIÂY, TÙY CHỌN)
+            <input id="cameraAlertHold" type="number" min="0" max="60" step="0.5" placeholder="Gốc/tăng tốc: 1; xác nhận chặt: 2">
+          </label>
+          <p><a href="/benchmark#camera">Đo camera có gán nhãn →</a></p>
+          <div class="camera-actions"><button class="btn btn-true" id="cameraStart" type="submit">◉ Bật camera</button><button class="btn btn-false" id="cameraStop" type="button" disabled>■ Tắt camera</button></div>
+        </form>
+        <p id="cameraStatus" class="detection-feedback" role="status" aria-live="polite">Sẵn sàng. M1 phù hợp để thử tốc độ trên CPU.</p>
+        <div class="camera-metrics" aria-label="Chỉ số nhận diện trực tiếp"><span>Điểm Fight <b id="cameraScore">—</b></span><span>Tốc độ <b id="cameraFps">—</b></span></div>
+        <small>M3 mặc định lấy 16 frame trải đều trong khoảng 5 giây như lúc huấn luyện. Camera tiếp tục chạy khi tải lại trang; nhấn Tắt camera trước khi phân tích file video.</small>
+      </div>
+    </div>
+  </section>
+  <script src="/assets/camera.js?v=separate-measurement-1" defer></script>
+  <div class="rec-banner" id="recBanner">
+    <div><span class="pulse-rec"></span><span id="recBannerText">Đang lưu clip cảnh báo…</span></div>
+    <span class="mono" style="font-size:12px">Clip sẽ tự động khóa mã băm SHA-256 ngay khi kết thúc đợt cảnh báo</span>
+  </div>
+
+  <section class="workspace" id="evidence" data-chapter aria-label="Hồ sơ bằng chứng">
     <!-- Left: Forensic Video Player with Tactical Border-Line Canvas -->
     <div class="panel">
       <div class="panel-header">
         <div class="panel-title">
-          <span>▶ Góc xem bằng chứng</span>
+          <span>04 / Hồ sơ bằng chứng</span>
           <span id="playerSeverityBadge"></span>
           <span id="playerReviewBadge"></span>
         </div>
@@ -184,6 +203,7 @@
           </select>
           <button class="btn btn-sm" id="btnSnapshot" title="Tải ảnh chụp khung hình hiện tại kèm khung khoanh vùng AI">Chụp Ảnh AI</button>
           <a class="btn btn-sm" id="btnDownloadClip" href="#" download>⬇ Tải MP4</a>
+          <button class="btn btn-sm" id="btnDeleteClip" type="button" disabled>Xóa clip</button>
         </div>
       </div>
 
@@ -227,7 +247,7 @@
     <!-- Right: Annotated Alert Feed -->
     <div class="panel">
       <div class="panel-header">
-        <div class="panel-title">⚑ Hộp cảnh báo</div>
+        <div class="panel-title">Danh mục cảnh báo</div>
         <span class="mono" style="font-size:12px;color:var(--text-muted)" id="feedCountLabel">0 clip</span>
       </div>
       <div class="filter-bar">
@@ -238,19 +258,19 @@
           <button class="tab-pill" data-val="false_alert">Báo nhầm</button>
         </div>
         <div class="filter-inputs">
-          <select id="selSeverity">
+          <select id="selSeverity" aria-label="Lọc mức độ cảnh báo">
             <option value="all">Mọi mức độ</option>
             <option value="critical">Nghiêm trọng (Critical)</option>
             <option value="high">Cao (High)</option>
             <option value="medium">Trung bình (Medium)</option>
           </select>
-          <select id="selModel">
+          <select id="selModel" aria-label="Lọc mô hình">
             <option value="all">Mọi mô hình</option>
             <option value="m1">M1 (CNN)</option>
             <option value="m2">M2 (YOLO-cls)</option>
             <option value="m3">M3 (YOLO+LSTM)</option>
           </select>
-          <input type="search" id="inpSearch" placeholder="Tìm mã clip, nguồn, ghi chú...">
+          <input type="search" id="inpSearch" aria-label="Tìm bằng chứng" placeholder="Tìm mã clip, nguồn, ghi chú...">
         </div>
       </div>
       <div class="alert-list" id="alertList"></div>
@@ -258,11 +278,11 @@
   </section>
 
   <!-- Bottom Audit Log & Session Telemetry -->
-  <section class="panel bottom-section">
+  <section class="panel bottom-section" id="activity" data-chapter aria-label="Nhật ký và phiên quan sát">
     <div class="panel-header">
       <div class="tab-pills" id="bottomTabs">
         <button class="tab-pill active" data-tab="logs">Nhật ký hoạt động</button>
-        <button class="tab-pill" data-tab="sessions">ϟ Các phiên quan sát</button>
+        <button class="tab-pill" data-tab="sessions">Các phiên quan sát</button>
       </div>
       <div style="display:flex;gap:8px;align-items:center">
         <select id="selLogLevel" aria-label="Lọc mức độ nhật ký">
@@ -308,10 +328,42 @@
       </table>
     </div>
   </section>
-  <footer class="page-footer"><span>Sentinel · Cộng sự AI cho những góc nhìn an tâm.</span><span>AI gợi ý · Bạn xác nhận</span></footer>
+  <footer class="page-footer"><span>SENTINEL / HỒ SƠ QUAN SÁT &amp; BẰNG CHỨNG</span><span>AI hỗ trợ phát hiện · Con người xác minh</span></footer>
 </main>
 
 <script id="initialState" type="application/json">__INITIAL_JSON__</script>
 <script src="/assets/evidence.js" defer></script>
+<script>
+(() => {
+  const chapters = [...document.querySelectorAll('[data-chapter]')];
+  const links = [...document.querySelectorAll('.chapter-link')];
+  let scheduled = false;
+  function updateNavigation() {
+    scheduled = false;
+    const available = document.documentElement.scrollHeight - innerHeight;
+    const percent = available > 0 ? Math.min(100, Math.max(0, Math.round(scrollY / available * 100))) : 0;
+    document.getElementById('chapterPercent').textContent = percent + '%';
+    document.getElementById('chapterProgress').style.width = percent + '%';
+    let active = chapters[0].id;
+    for (const chapter of chapters) {
+      if (chapter.getBoundingClientRect().top <= innerHeight * .35) active = chapter.id;
+    }
+    if (percent === 100 && available > 0) active = chapters[chapters.length - 1].id;
+    for (const link of links) {
+      const selected = link.hash === '#' + active;
+      link.classList.toggle('active', selected);
+      if (selected) link.setAttribute('aria-current', 'location');
+      else link.removeAttribute('aria-current');
+    }
+  }
+  function scheduleUpdate() {
+    if (!scheduled) { scheduled = true; requestAnimationFrame(updateNavigation); }
+  }
+  addEventListener('scroll', scheduleUpdate, {passive: true});
+  addEventListener('resize', scheduleUpdate);
+  new ResizeObserver(scheduleUpdate).observe(document.body);
+  updateNavigation();
+})();
+</script>
 </body>
 </html>

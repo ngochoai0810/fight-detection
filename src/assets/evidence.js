@@ -3,6 +3,7 @@ window.__INITIAL_STATE__ = JSON.parse(document.getElementById('initialState').te
 (function () {
   let state = window.__INITIAL_STATE__;
   let selectedEventId = null;
+  let deletingClip = false;
   let filterReview = "all";
   let filterSeverity = "all";
   let filterModel = "all";
@@ -168,6 +169,7 @@ window.__INITIAL_STATE__ = JSON.parse(document.getElementById('initialState').te
 
     const emptyEl = document.getElementById("viewportEmpty");
     const dlBtn = document.getElementById("btnDownloadClip");
+    document.getElementById("btnDeleteClip").disabled = deletingClip || !ev || ev.duration == null;
     document.getElementById("hashStatusText").textContent = "";
 
     if (!ev) {
@@ -205,8 +207,15 @@ window.__INITIAL_STATE__ = JSON.parse(document.getElementById('initialState').te
     `;
 
     if (ev.duration == null || !ev.clip_exists) {
+      video.pause();
+      video.removeAttribute("src");
+      video.removeAttribute("data-clip");
+      video.load();
       emptyEl.style.display = "flex";
-      emptyEl.innerHTML = `<div style="font-size:28px;margin-bottom:8px">⏺</div>
+      emptyEl.innerHTML = ev.duration != null
+        ? `<div style="font-weight:800;color:var(--red)">Không tìm thấy file clip</div>
+        <div style="font-size:12.5px;margin-top:4px">Bạn có thể bấm Xóa clip để bỏ cảnh báo này khỏi danh sách.</div>`
+        : `<div style="font-size:28px;margin-bottom:8px">⏺</div>
         <div style="font-weight:800;color:var(--red)">Clip bằng chứng đang được ghi…</div>
         <div style="font-size:12.5px;margin-top:4px">Video sẽ phát được ngay sau khi đợt cảnh báo kết thúc hoặc đóng phiên.</div>`;
       dlBtn.style.pointerEvents = "none";
@@ -483,7 +492,7 @@ window.__INITIAL_STATE__ = JSON.parse(document.getElementById('initialState').te
     // Threshold dashed line
     const thY = padY + (1 - Math.max(0, Math.min(1, ev.threshold))) * plotH;
     tlCtx.save();
-    tlCtx.strokeStyle = "#886300";
+    tlCtx.strokeStyle = "#d3bd93";
     tlCtx.setLineDash([4, 4]);
     tlCtx.beginPath();
     tlCtx.moveTo(0, thY);
@@ -500,7 +509,7 @@ window.__INITIAL_STATE__ = JSON.parse(document.getElementById('initialState').te
         if (i === 0) tlCtx.moveTo(x, y);
         else tlCtx.lineTo(x, y);
       });
-      tlCtx.strokeStyle = "#b3382c";
+      tlCtx.strokeStyle = "#dfaaa6";
       tlCtx.lineWidth = 2;
       tlCtx.stroke();
     }
@@ -519,7 +528,7 @@ window.__INITIAL_STATE__ = JSON.parse(document.getElementById('initialState').te
     // Playhead cursor
     const curT = video.currentTime || 0;
     const curX = Math.max(0, Math.min(w, (curT / dur) * w));
-    tlCtx.strokeStyle = "#27312d";
+    tlCtx.strokeStyle = "#a0bacb";
     tlCtx.lineWidth = 2;
     tlCtx.beginPath();
     tlCtx.moveTo(curX, 0);
@@ -622,6 +631,33 @@ window.__INITIAL_STATE__ = JSON.parse(document.getElementById('initialState').te
     link.click();
   });
 
+  document.getElementById("btnDeleteClip").addEventListener("click", async () => {
+    const ev = getSelectedEvent();
+    if (deletingClip || !ev || ev.duration == null) return;
+    if (!window.confirm(`Xóa clip ${ev.id.slice(0, 8)} khỏi danh sách bằng chứng?`)) return;
+    deletingClip = true;
+    const button = document.getElementById("btnDeleteClip");
+    button.disabled = true;
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+    try {
+      const res = await fetch("/api/evidence/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: ev.id })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Không thể xóa clip.");
+      state = data;
+    } catch (error) {
+      window.alert(error.message || "Không thể xóa clip.");
+    } finally {
+      deletingClip = false;
+      renderAll(true);
+    }
+  });
+
   async function submitReview(label, notesOnly) {
     const ev = getSelectedEvent();
     if (!ev || ev.duration == null) return;
@@ -645,7 +681,7 @@ window.__INITIAL_STATE__ = JSON.parse(document.getElementById('initialState').te
   document.getElementById("btnMarkFalse").addEventListener("click", () => submitReview("false_alert", false));
   document.getElementById("btnMarkUnrev").addEventListener("click", () => submitReview("unreviewed", false));
   document.getElementById("btnSaveNotes").addEventListener("click", () => submitReview(null, true));
-
+  //goi api /api/verify?id=... de kiem tra hash cua clip
   document.getElementById("btnVerifyHash").addEventListener("click", async () => {
     const ev = getSelectedEvent();
     if (!ev || ev.duration == null) return;

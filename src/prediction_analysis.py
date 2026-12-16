@@ -55,7 +55,7 @@ def error_analysis(clips, threshold, metadata=None):
     errors = errors.sort_values(["error", "distance_from_threshold"], ascending=[True, False])
     if metadata is not None:
         metadata = metadata.copy()
-        metadata["label"] = metadata.label.replace({"Fight": 1, "NonFight": 0}).astype(int)
+        metadata["label"] = metadata.label.map({"Fight": 1, "NonFight": 0, 1: 1, 0: 0}).astype(int)
         if metadata.duplicated(["video", "label"]).any():
             raise ValueError("Duplicate clips in split metadata")
         extras = [key for key in ("video", "label", "relpath", "split", "fps", "width", "height", "duration_s") if key in metadata]
